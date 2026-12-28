@@ -61,13 +61,14 @@ function locationOf(url: string): {
   origin: string
   pathname: string
   search: string
+  hash: string
 } {
   try {
     const parsed = new URL(url)
-    const { origin, pathname, search } = parsed
-    return { href: url, origin, pathname, search }
+    const { origin, pathname, search, hash } = parsed
+    return { href: url, origin, pathname, search, hash }
   } catch {
-    return { href: url, origin: '', pathname: '', search: '' }
+    return { href: url, origin: '', pathname: '', search: '', hash: '' }
   }
 }
 
@@ -165,8 +166,8 @@ export function createFakeBrowser(
       clearTimeout: () => undefined,
       MutationObserver: undefined,
       Event: (page.window as unknown as { Event: typeof Event }).Event,
-      getComputedStyle: () => ({
-        display: 'block',
+      getComputedStyle: (element?: HTMLElement) => ({
+        display: element?.style?.display || 'block',
         visibility: 'visible',
         opacity: '1',
       }),

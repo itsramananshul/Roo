@@ -26,6 +26,13 @@ import {
 } from './compaction/tokens'
 import { isToolResultMediaMessage } from './message-normalization'
 import { withoutReasoning } from './message-validation'
+import {
+  decisionNote,
+  decisionsInPrompt,
+  takeDecisionNote,
+  withDecisionNote,
+  writtenInPrompt,
+} from './user-decisions'
 
 export type { StepWithUsage }
 export { estimateTokens, estimateTotalTokens, getCurrentTokenCount }
@@ -48,6 +55,10 @@ export interface CompactionConfig {
    * its own and those it goes on from (after a provider error, a "steer now").
    */
   turnMessages?: () => number
+  /** Whether a user message was written by Roo, to go on with a task. */
+  isRooNote?: (text: string) => boolean
+  /** Told how many tokens each request is thought to take. */
+  onSend?: (tokens: number) => void
 }
 
 export interface CompactionBudget {
@@ -260,6 +271,71 @@ function recentTailStart(
   return start
 }
 
+/** What the user decided may take this share of the room messages have. */
+const DECISIONS_RATIO = 0.15
+
+/**
+ * Notes what the user answered, refused and wrote in the messages that a
+ * shortening leaves out. `noteFor` compares with `after`, what is left of
+ * `pruned`, a copy of the prompt that still has every user message. The turn
+ * begins at `turnStart` of the prompt.
+ */
+function decisionKeeper(
+  prompt: ModelMessage[],
+  turnStart: number,
+  isRooNote: (text: string) => boolean,
+  room: number,
+) {
+  const earlier: string[] = []
+  const before = prompt.map((message) => {
+    if (message.role !== 'user') return message
+    const { message: own, lines } = takeDecisionNote(message)
+    earlier.push(...lines)
+    return own
+  })
+  const answers = decisionsInPrompt(before)
+  const maxChars = Math.max(0, room * DECISIONS_RATIO) * CHARS_PER_TOKEN
+
+  const noteFor = (pruned: ModelMessage[], after: ModelMessage[]) => {
+    const calls = new Set(
+      after.flatMap((message) =>
+        typeof message.content === 'string'
+          ? []
+          : message.content.flatMap((part) =>
+              part.type === 'tool-result' ? [part.toolCallId] : [],
+            ),
+      ),
+    )
+    const prunedUsers = pruned.filter((message) => message.role === 'user')
+    const written = before
+      .flatMap((message, at) => (message.role === 'user' ? [at] : []))
+      .filter((at, nth) => {
+        const copy = prunedUsers[nth]
+        return !after.includes(copy) && !isToolResultMediaMessage(before[at])
+      })
+      .flatMap((at) => writtenInPrompt(before, at, at > turnStart, isRooNote))
+    const left = [
+      ...answers.filter(({ callId }) => !callId || !calls.has(callId)),
+      ...written,
+    ].sort((a, b) => a.at - b.at)
+    return decisionNote([...earlier, ...left.map(({ line }) => line)], maxChars)
+  }
+  return { before, noteFor }
+}
+
+/** `messages` with the note in front of the request being worked on. */
+function putNote(
+  messages: ModelMessage[],
+  note: string,
+  opener: number,
+): ModelMessage[] {
+  return messages.map((message, index) =>
+    index === opener && message.role === 'user'
+      ? withDecisionNote(message, note)
+      : message,
+  )
+}
+
 /** Tool results never trimmed below this many characters. */
 const MIN_TRIMMED_RESULT_CHARS = 400
 
@@ -348,6 +424,43 @@ export function trimToolResultsToFit(
   return result
 }
 
+/**
+ * Shortens messages that never got an answer. They are joined with the current
+ * request at `opener`, so one that was itself too long for the model would make
+ * every further request too long. The last `current` texts are what the turn
+ * works on and stay whole.
+ */
+function trimUnanswered(
+  messages: ModelMessage[],
+  opener: number,
+  current: number,
+  budget: number,
+  overhead: number,
+): ModelMessage[] {
+  const message = messages[opener]
+  if (message?.role !== 'user' || typeof message.content === 'string')
+    return messages
+  const texts = message.content.filter((part) => part.type === 'text')
+  const earlier = new Set(texts.slice(0, -current))
+  let excess =
+    (estimateTotalTokens(messages, overhead) - budget) * CHARS_PER_TOKEN
+  const content = message.content.map((part) => {
+    if (part.type !== 'text' || !earlier.has(part) || excess <= 0) return part
+    const { cut, freed } = cutForWeight(
+      part.text,
+      excess + TRIM_NOTE_CHARS,
+      part.text.length - MIN_TRIMMED_RESULT_CHARS,
+    )
+    if (freed <= TRIM_NOTE_CHARS) return part
+    excess -= freed - TRIM_NOTE_CHARS
+    return {
+      ...part,
+      text: `${part.text.slice(0, part.text.length - cut)}\n[${cut} characters of this earlier message were cut to fit this model's context window.]`,
+    }
+  })
+  return messages.with(opener, { ...message, content })
+}
+
 /** Rough length of the note a trimmed result ends with. */
 const TRIM_NOTE_CHARS = 120
 
@@ -401,6 +514,7 @@ export function createCompactionPrepareStep(
   }): Promise<{ messages: ModelMessage[] }> => {
     const send = (prompt: ModelMessage[]) => {
       sentTokens = estimateTotalTokens(prompt, overhead)
+      userConfig?.onSend?.(Math.ceil(sentTokens * undercount))
       return { messages: prompt }
     }
     const lastInput = steps.at(-1)?.usage?.inputTokens
@@ -460,9 +574,15 @@ export function createCompactionPrepareStep(
     // pointing at it (see withoutReasoning).
     const unseenStart =
       messages.findLastIndex((message) => message.role === 'assistant') + 1
+    const { before, noteFor } = decisionKeeper(
+      messages,
+      turnStart,
+      userConfig?.isRooNote ?? (() => false),
+      budget - overhead,
+    )
     const compacted = pruneMessages({
       messages: stripBinaryContent(
-        messages,
+        before,
         (message, index) =>
           index >= unseenStart ||
           (index >= turnStart &&
@@ -479,7 +599,8 @@ export function createCompactionPrepareStep(
     })
 
     const opener = indexAfterPruning(messages, compacted, turnStart)
-    const compactedTokens = estimateTotalTokens(compacted, overhead)
+    const pruned = putNote(compacted, noteFor(compacted, compacted), opener)
+    const compactedTokens = estimateTotalTokens(pruned, overhead)
     if (compactedTokens <= budget) {
       logger.info('Compacted context', {
         currentTokens,
@@ -490,7 +611,7 @@ export function createCompactionPrepareStep(
         after: compacted.length,
       })
       currentTurn = turnOf(compacted, opener)
-      return send(compacted)
+      return send(pruned)
     }
 
     // One fallback, in one move: drop the oldest whole turns while keeping the
@@ -498,19 +619,33 @@ export function createCompactionPrepareStep(
     // stay paired, and the run keeps the working memory it is mid-way through
     // using.
     // Only reached when pruning alone does not fit.
-    const dropped = dropOldestTurns(compacted, budget, overhead, opener)
-    currentTurn = turnOf(dropped, dropped.indexOf(compacted[opener]))
+    // The longest the note can get, as if everything was dropped.
+    const noteTokens = estimateTokens([
+      { role: 'user', content: noteFor(compacted, []) },
+    ])
+    const room = budget - noteTokens
+    const dropped = dropOldestTurns(compacted, room, overhead, opener)
+    const keptOpener = dropped.indexOf(compacted[opener])
+    currentTurn = turnOf(dropped, keptOpener)
     // A single result bigger than what is left (a long page snapshot on an
     // 8K model) cannot be dropped without losing the step it belongs to, so
     // it is shortened instead.
-    let floor = trimToolResultsToFit(dropped, budget, overhead)
-    // Attachments go last, when nothing else makes the request fit.
-    if (estimateTotalTokens(floor, overhead) > budget)
-      floor = trimToolResultsToFit(
-        stripBinaryContent(dropped),
-        budget,
+    let kept = dropped
+    let floor = trimToolResultsToFit(kept, room, overhead)
+    if (estimateTotalTokens(floor, overhead) > room) {
+      floor = trimUnanswered(
+        floor,
+        keptOpener,
+        Math.max(1, userConfig?.turnMessages?.() ?? 1),
+        room,
         overhead,
       )
+      kept = dropped.with(keptOpener, floor[keptOpener])
+    }
+    // Attachments go last, when nothing else makes the request fit.
+    if (estimateTotalTokens(floor, overhead) > room)
+      floor = trimToolResultsToFit(stripBinaryContent(kept), room, overhead)
+    floor = putNote(floor, noteFor(compacted, dropped), keptOpener)
     const floorTokens = estimateTotalTokens(floor, overhead)
 
     logger.warn('Compaction dropped oldest turns', {

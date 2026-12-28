@@ -20,6 +20,7 @@ import {
   wrapLanguageModel,
 } from 'ai'
 import { logger } from '../lib/logger'
+import { SlowAppCalls } from '../lib/slow-app-calls'
 import { buildComputeToolSet } from '../tools/compute/ai-sdk-tools'
 import { type CodeApproval, codeApproval } from '../tools/compute/code-approval'
 import { buildFilesystemToolSet } from '../tools/filesystem/build-toolset'
@@ -58,6 +59,7 @@ import {
 } from './provider-factory'
 import { buildAgentReasoningConfig } from './reasoning-config'
 import { leaveOutRefusedImages } from './refused-images'
+import { type RetryRequest, retryRequests } from './request-retry'
 import {
   fitToolsToContextWindow,
   SMALL_CONTEXT_PROMPT_EXCLUDES,
@@ -88,6 +90,8 @@ export interface AiSdkAgentConfig {
    * delivered instruction stays in place for the rest of the turn.
    */
   drainSteers?: () => string[]
+  /** Waits before a request that failed is sent again; see request-retry.ts. */
+  retryRequest?: RetryRequest
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -279,6 +283,16 @@ function askFirst(
   } as Tool
 }
 
+/** What the chat service and the shortening tell each other about a turn. */
+interface TurnState {
+  messages: number
+  rooNotes: ReadonlySet<string>
+  sentTokens: number
+}
+
+/** Shared, because a chat may get a new agent while such a call goes on. */
+const customAppCalls = new SlowAppCalls()
+
 export class AiSdkAgent {
   private constructor(
     private _agent: ToolLoopAgent,
@@ -289,7 +303,7 @@ export class AiSdkAgent {
     private currentPage: CurrentPage,
     /** URLs of the custom MCP servers this agent has no tools of. */
     readonly missingMcpServers: readonly string[],
-    private turn: { messages: number },
+    private turn: TurnState,
     /** Whether a connected custom app now offers a different tool list. */
     private _customToolsChanged?: (signal?: AbortSignal) => Promise<boolean>,
   ) {}
@@ -297,6 +311,16 @@ export class AiSdkAgent {
   /** How many user messages at the end of the chat the next turn works on. */
   set turnMessages(count: number) {
     this.turn.messages = count
+  }
+
+  /** The user messages of the chat that Roo wrote itself, to go on. */
+  set rooNotes(texts: ReadonlySet<string>) {
+    this.turn.rooNotes = texts
+  }
+
+  /** About how many tokens the last request took; 0 before the first one. */
+  get sentTokens(): number {
+    return this.turn.sentTokens
   }
 
   /** Tool names registered on this agent — used to sanitize messages during session rebuilds. */
@@ -333,7 +357,11 @@ export class AiSdkAgent {
       // error the turn chain retries, instead of holding the run forever.
       model = wrapLanguageModel({
         model: rawModel as LanguageModelV4,
-        middleware: [leaveOutRefusedImages(), modelStreamWatchdog()],
+        middleware: [
+          leaveOutRefusedImages(),
+          ...(config.retryRequest ? [retryRequests(config.retryRequest)] : []),
+          modelStreamWatchdog(),
+        ],
       })
     }
     if (isV4Model && config.aiSdkDevtoolsEnabled) {
@@ -445,7 +473,19 @@ export class AiSdkAgent {
                   args: summarizeToolInput(args[0]),
                 })
                 try {
-                  const result = await originalExecute(...args)
+                  const [input, options] = args
+                  const result = await customAppCalls.run({
+                    caller: config.resolvedConfig.conversationId,
+                    tool: name,
+                    args: (input ?? {}) as Record<string, unknown>,
+                    start: async (abortSignal) =>
+                      (await originalExecute(input, {
+                        ...options,
+                        abortSignal,
+                      })) as { content?: unknown },
+                    signal: options?.abortSignal,
+                    stop: options?.abortSignal,
+                  })
                   const durationMs = Math.round(performance.now() - startTime)
                   const isError = toolResultIsError(result)
                   logger.debug('External MCP chat tool completed', {
@@ -540,10 +580,18 @@ export class AiSdkAgent {
       // Configure compaction for context window management
       // A fitted request is budgeted from what is really sent: the system
       // prompt and the fitted tool schemas take most of an 8K window.
-      const turn = { messages: 1 }
+      const turn: TurnState = {
+        messages: 1,
+        rooNotes: new Set(),
+        sentTokens: 0,
+      }
       const compactionPrepareStep = createCompactionPrepareStep({
         contextWindow,
         turnMessages: () => turn.messages,
+        isRooNote: (text) => turn.rooNotes.has(text),
+        onSend: (tokens) => {
+          turn.sentTokens = tokens
+        },
         ...(fitted.fitted
           ? {
               overheadTokens: Math.ceil(
@@ -589,6 +637,8 @@ export class AiSdkAgent {
         // when a goal tool ends it; never because a counter ran out.
         stopWhen: [isLoopFinished()],
         prepareStep,
+        // The SDK's own retries are over in seconds and say nothing.
+        ...(isV4Model && config.retryRequest && { maxRetries: 0 }),
         ...buildAgentReasoningConfig(config.resolvedConfig),
       }
       // ToolLoopAgent passes its other settings through to streamText, which

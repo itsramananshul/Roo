@@ -24,9 +24,9 @@ import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod'
 import { toChatErrorText } from '../../src/agent/chat-error'
 import { modelStreamWatchdog } from '../../src/agent/model-stream-watchdog'
+import { passingFailure } from '../../src/api/services/provider-outage'
 import {
   chainTurnStreams,
-  isTransientTurnError,
   type TurnOutcome,
 } from '../../src/api/services/turn-chain'
 
@@ -199,7 +199,7 @@ describe('model stream watchdog', () => {
       | undefined
     expect(error).toBeDefined()
     expect(error?.errorText).toContain('timed out')
-    expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+    expect(passingFailure(error?.errorText ?? '')).toBeDefined()
     // Output was already shown, so it was not re-sent behind the user's back.
     expect(calls).toHaveLength(1)
   })
@@ -214,7 +214,7 @@ describe('model stream watchdog', () => {
       | undefined
     expect(error?.errorText).toContain('did not answer')
     // The whole turn is not tried again: that would multiply the wait.
-    expect(isTransientTurnError(error?.errorText ?? '')).toBe(false)
+    expect(passingFailure(error?.errorText ?? '')).toBeUndefined()
     expect(calls).toHaveLength(2)
   })
 
@@ -258,7 +258,7 @@ describe('model stream watchdog', () => {
         | undefined
       expect(error).toBeDefined()
       expect(error?.errorText).toContain('without a finish reason')
-      expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+      expect(passingFailure(error?.errorText ?? '')).toBeDefined()
     },
   )
 
@@ -281,7 +281,7 @@ describe('model stream watchdog', () => {
       | { errorText: string }
       | undefined
     expect(error?.errorText).toContain('without a finish reason')
-    expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+    expect(passingFailure(error?.errorText ?? '')).toBeDefined()
   })
 
   it('accepts a finish part whose provider gave a raw other reason', async () => {
@@ -307,7 +307,7 @@ describe('model stream watchdog', () => {
       new Error('Response stream ended without a finish reason.'),
       { provider: 'ollama' },
     )
-    expect(isTransientTurnError(errorText)).toBe(true)
+    expect(passingFailure(errorText)).toBeDefined()
   })
 
   it.each([
@@ -329,7 +329,7 @@ describe('model stream watchdog', () => {
       | { errorText: string }
       | undefined
     expect(error?.errorText).toContain('connection_failed')
-    expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+    expect(passingFailure(error?.errorText ?? '')).toBeDefined()
   })
 
   it.each([
@@ -350,7 +350,7 @@ describe('model stream watchdog', () => {
       | { errorText: string }
       | undefined
     expect(JSON.parse(chunk?.errorText ?? '{}').error?.code).toBe(code)
-    expect(isTransientTurnError(chunk?.errorText ?? '')).toBe(true)
+    expect(passingFailure(chunk?.errorText ?? '')).toBeDefined()
   })
 
   it('does not retry a turn that went on by itself after an error in the reply', async () => {
@@ -397,7 +397,7 @@ describe('model stream watchdog', () => {
         return undefined
       },
       String,
-      { holdError: isTransientTurnError },
+      { holdError: (text) => passingFailure(text) !== undefined },
     )
     const chunks: UIMessageChunk[] = []
     for await (const chunk of run) chunks.push(chunk)
@@ -443,5 +443,71 @@ describe('model stream watchdog', () => {
     expect(chunks).not.toBe('hung')
     expect(Date.now() - started).toBeLessThan(2_000)
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe('model stream watchdog after the computer slept', () => {
+  /** An agent whose requests may be silent for ten minutes, and its clock. */
+  function sleeper(scripts: Script[]) {
+    const { model, calls } = scriptedModel(scripts)
+    let time = 0
+    const agent = new ToolLoopAgent({
+      model: wrapLanguageModel({
+        model,
+        middleware: modelStreamWatchdog({
+          retries: 0,
+          clock: { now: () => time, checkEveryMs: 20 },
+        }),
+      }),
+    })
+    const pass = (ms: number) => {
+      time += ms
+    }
+    return { agent, calls, pass }
+  }
+  const HOUR = 60 * 60_000
+
+  it('sends a waiting request again at once, after every sleep', async () => {
+    const { agent, calls, pass } = sleeper(['silent', 'silent', text('hi')])
+    const turn = runTurn(agent)
+    await Bun.sleep(100)
+    expect(calls).toHaveLength(1)
+    pass(HOUR)
+    await Bun.sleep(100)
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.abortSignal?.aborted).toBe(true)
+    pass(HOUR)
+    expect(textOf((await turn) as UIMessageChunk[])).toBe('hi')
+    expect(calls).toHaveLength(3)
+  })
+
+  it('has the turn chain go on with a reply that had begun', async () => {
+    const { agent, calls, pass } = sleeper([
+      { partial: [text('')[0] as Part, text('Half')[1] as Part] },
+    ])
+    const turn = runTurn(agent)
+    await Bun.sleep(100)
+    pass(HOUR)
+    const error = ((await turn) as UIMessageChunk[]).find(
+      (chunk) => chunk.type === 'error',
+    )
+    expect(passingFailure((error as { errorText: string }).errorText)).toEqual({
+      retryAfterSeconds: undefined,
+      isUnreachable: false,
+    })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('leaves a request alone while the computer is only slow', async () => {
+    const { agent, calls, pass } = sleeper(['silent'])
+    const controller = new AbortController()
+    const turn = runTurn(agent, controller.signal)
+    for (let step = 0; step < 5; step++) {
+      await Bun.sleep(20)
+      pass(20_000)
+    }
+    expect(calls).toHaveLength(1)
+    controller.abort()
+    await turn
   })
 })

@@ -18,7 +18,10 @@ import type { KlavisClient } from './client'
 import type { KlavisStrataCache } from './strata-cache'
 import type { KlavisSessionHandle } from './types'
 
-/** Agent work has no clock: only Stop ends a Klavis tool call. */
+/**
+ * Agent work has no clock: only Stop ends a Klavis tool call. The agent hears
+ * about one that takes long (lib/slow-app-calls.ts).
+ */
 const NO_TOOL_TIMEOUT_MS = 2_147_483_647
 
 function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
