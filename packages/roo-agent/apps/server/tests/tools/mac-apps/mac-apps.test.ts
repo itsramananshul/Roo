@@ -450,6 +450,61 @@ describe('safety rules', () => {
     expect(destructiveKind('削除', 'AXMenuItem')).toBe('delete')
   })
 
+  it.each([
+    ['Uninstaller', 'uninstall'],
+    ['Uninstalling…', 'uninstall'],
+    ['Lo\u0308schen', 'delete'],
+    ['Удалить', 'delete'],
+    ['Vaciar papelera…', 'empty-trash'],
+    ['Trasladar a la papelera', 'delete'],
+    ['Esvaziar Lixo…', 'empty-trash'],
+    ['Mover para o Lixo', 'delete'],
+    ['Vuota il Cestino…', 'empty-trash'],
+    ['Sposta nel Cestino', 'delete'],
+    ['Leeg prullenmand…', 'empty-trash'],
+    ['Verplaats naar prullenmand', 'delete'],
+    ['清倒废纸篓…', 'empty-trash'],
+    ['移到废纸篓', 'delete'],
+    ['刪除', 'delete'],
+    ['丟到垃圾桶', 'delete'],
+    ['ゴミ箱を空にする…', 'empty-trash'],
+    ['ゴミ箱に入れる', 'delete'],
+    ['휴지통 비우기…', 'empty-trash'],
+    ['삭제', 'delete'],
+    ['Effacer…', 'erase'],
+    ['Effacer le disque', 'erase'],
+    ['消去…', 'erase'],
+    ['Borrar', 'delete'],
+    ['Borrar mensaje', 'delete'],
+  ] as const)('counts %j as destructive', (label, kind) => {
+    expect(destructiveKind(label, 'AXButton')).toBe(kind)
+  })
+
+  it.each([
+    '最近削除した項目',
+    '削除しない',
+    '最近删除',
+    '不删除',
+    '删除线',
+    '清除格式',
+    '최근 삭제된 항목',
+    '서식 지우기',
+    '書式を消去',
+    'Zuletzt gelöscht',
+    'Nicht löschen',
+    'Filter löschen',
+    'Effacer la mise en forme',
+    'Ne pas supprimer',
+    'Borrar formato',
+    'Borrar los filtros',
+    'Apagar equipo…',
+    'Apagar Bluetooth',
+    'Cancella formattazione',
+    'Не удалять',
+  ])('does not ask before pressing the harmless %j', (label) => {
+    expect(destructiveKind(label, 'AXButton')).toBeUndefined()
+  })
+
   it('requires the matching words in the user request', () => {
     expect(userAskedFor('delete', 'please delete the old draft')).toBe(true)
     expect(userAskedFor('delete', 'move those files to the trash')).toBe(true)

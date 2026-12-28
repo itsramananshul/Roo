@@ -96,21 +96,116 @@ export function stoppedTypingMessage(
 export type DestructiveKind = 'empty-trash' | 'uninstall' | 'erase' | 'delete'
 
 const DESTRUCTIVE_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
+  ['empty-trash', /\bempty\s+(the\s+)?(trash|bin)\b/i],
+  ['uninstall', /\buninstall/i],
+  ['erase', /\b(erase|wipe)\b/i],
+  [
+    'delete',
+    /\b(delete|remove|move\s+to\s+(the\s+)?(trash|bin)|put\s+in\s+(the\s+)?(trash|bin))\b/i,
+  ],
+]
+
+/** Whole words, for alphabets whose letters `\b` does not know. */
+const words = (...patterns: string[]) =>
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${patterns.join('|')})(?![\\p{L}\\p{N}])`,
+    'iu',
+  )
+
+/** The label is just this word, as on the Erase button of Disk Utility. */
+const alone = (...labels: string[]) =>
+  new RegExp(`^(?:${labels.join('|')})\\s*(?:…|\\.{3})?$`, 'iu')
+
+/** "Don't", in front of a verb. */
+const NOT = '(?<!(?<![\\p{L}\\p{N}])(?:nicht|ne pas|no|non|não|niet|не)\\s)'
+
+/**
+ * The same controls on a Mac set to another language. Words that also mean
+ * "clear" or "turn off" there count only alone or next to what they destroy.
+ */
+const FOREIGN_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
   [
     'empty-trash',
-    /(?:^|[^\p{L}\p{N}])(?:empty\s+(?:the\s+)?(?:trash|bin)|papierkorb\s+(?:entleeren|leeren)|m[üu]lleimer\s+leeren|(?:entleeren|leeren)\s+.*papierkorb|vider\s+la\s+corbeille|vaciar\s+la\s+(?:papelera|basura)|svuota(?:re)?\s+(?:il\s+)?cestino|esvaziar\s+(?:a\s+)?lixeira|prullenbak\s+(?:legen|leegmaken)|очистить\s+корзину|очистка\s+корзины)(?=$|[^\p{L}\p{N}])|ゴミ箱を(?:空にする|空ける)|清空(?:废纸篓|回收站)|휴지통\s*비우기/iu,
+    words(
+      'papierkorb\\s+(?:ent)?leeren',
+      'm[üu]lleimer\\s+leeren',
+      'vider\\s+la\\s+corbeille',
+      'vaciar\\s+(?:la\\s+)?(?:papelera|basura)',
+      '(?:s?vuota|svuotare)\\s+(?:il\\s+)?cestino',
+      'esvaziar\\s+(?:[oa]\\s+)?(?:lixo|lixeira)',
+      'leeg\\s+(?:de\\s+)?(?:prullenmand|prullenbak)',
+      '(?:prullenmand|prullenbak)\\s+(?:legen|leegmaken)',
+      'очистить\\s+корзину',
+    ),
+  ],
+  [
+    'empty-trash',
+    /ゴミ箱を空(?:にする|ける)|(?:清空|清倒)(?:废纸篓|回收站|垃圾桶)|휴지통\s*비우기/u,
   ],
   [
     'uninstall',
-    /(?:^|[^\p{L}\p{N}])(?:uninstall|deinstallieren|d[ée]sinstaller|desinstalar|disinstalla|удалить)(?=$|[^\p{L}\p{N}])|アンインストール|卸载|卸載/iu,
+    words(
+      'deinstallieren',
+      'd[ée]sinstaller',
+      'desinstalar',
+      'disinstalla(?:re)?',
+      'деинсталлировать',
+    ),
+  ],
+  ['uninstall', /アンインストール(?!済)|卸载|卸載|解除安裝/u],
+  [
+    'erase',
+    alone(
+      'effacer',
+      'inizializza',
+      'apagar',
+      'wis',
+      'стереть',
+      '抹掉',
+      '抹除',
+      '消去',
+      '지우기',
+    ),
   ],
   [
     'erase',
-    /(?:^|[^\p{L}\p{N}])(?:erase|wipe|effacer|borrar|cancella(?:re)?|apagar|стереть)(?=$|[^\p{L}\p{N}])|抹掉|清除|消去|지우기/iu,
+    words(
+      "(?:effacer|inizializzare|inizializza|apagar|стереть)\\s+(?:\\p{L}{1,3}[\\s’']\\s*)?(?:disque|disco|volume|contenu|conte[úu]do|contenuto|mac|диск|том|контент)",
+    ),
+  ],
+  [
+    'erase',
+    /抹[掉除](?:磁[盘碟]|硬[盘碟]|宗卷|所有内容)|(?:ディスク|ボリューム|コンテンツ).*を消去|(?:디스크|볼륨|콘텐츠).*지우기/u,
   ],
   [
     'delete',
-    /(?:^|[^\p{L}\p{N}])(?:delete|remove|move\s+to\s+(?:the\s+)?(?:trash|bin)|put\s+in\s+(?:the\s+)?(?:trash|bin)|l[öo]schen|entfernen|in\s+den\s+papierkorb\s+(?:legen|verschieben|werfen)|supprimer|(?:mettre|placer)\s+(?:à|a|dans)\s+la\s+corbeille|eliminar|elimina(?:re)?|mover\s+a\s+la\s+(?:papelera|basura)|enviar\s+a\s+la\s+(?:papelera|basura)|rimuovi|rimuovere|sposta(?:re)?\s+nel\s+cestino|excluir|remover|mover\s+para\s+(?:a\s+)?lixeira|verwijder(?:en)?|удалить|переместить\s+в\s+корзину)(?=$|[^\p{L}\p{N}])|削除|ゴミ箱(?:に|へ)(?:入れる|移動)|移除|删除|移到(?:废纸篓|回收站)|삭제|휴지통으로\s*이동/iu,
+    words(
+      // German: not "Filter löschen" or "Formatierung löschen" (clear).
+      `${NOT}(?<!(?:filter|format|formatierung|suche|eingabe|auswahl|einträge)\\s)löschen`,
+      `${NOT}entfernen`,
+      'in\\s+den\\s+papierkorb\\s+(?:legen|verschieben|werfen|bewegen)',
+      `${NOT}supprimer`,
+      '(?:mettre|placer)\\s+(?:à|dans)\\s+la\\s+corbeille',
+      `${NOT}eliminar`,
+      `${NOT}borrar(?!\\s+(?:(?:el|la|los|las)\\s+)?(?:formato|filtros?|estilos?|b[úu]squeda|selecci[óo]n|men[úu]|campos?)(?!\\p{L}))`,
+      '(?:mover|enviar|trasladar)\\s+a\\s+la\\s+(?:papelera|basura)',
+      `${NOT}elimina(?:re)?`,
+      `${NOT}cancella(?:re)?(?!\\s+(?:(?:il|la|i|le)\\s+)?(?:formattazione|formato|filtr[oi]|stil[ei]|ricerca|selezione|menu|camp[oi])(?!\\p{L}))`,
+      `${NOT}rimuov(?:i|ere)`,
+      'sposta(?:re)?\\s+nel\\s+cestino',
+      `${NOT}excluir`,
+      `${NOT}remover`,
+      'mover\\s+para\\s+(?:[oa]\\s+)?(?:lixo|lixeira)',
+      `${NOT}verwijder(?:en)?`,
+      'verplaats\\s+naar\\s+(?:de\\s+)?(?:prullenmand|prullenbak)',
+      `${NOT}удалить`,
+      'переместить\\s+в\\s+корзину',
+    ),
+  ],
+  [
+    'delete',
+    // Not "recently deleted", "don't delete" or "strikethrough".
+    /削除(?!し(?:な|た|て)|済|され|線)|ゴミ箱[にへ](?:入れる|移動)|移除|(?<!最近|不|不要|别|已|被|取消)[删刪]除(?![线線的了])|(?:移[到至]|丟到|放入)(?:废纸篓|回收站|垃圾桶)|삭제(?!된|됨|되|하지|\s*안|선)|휴지통으로\s*이동/u,
   ],
 ]
 
@@ -136,9 +231,9 @@ export function destructiveKind(
   role?: string,
 ): DestructiveKind | undefined {
   if (role && CONTENT_ROLES.has(role)) return undefined
-  const text = label.replace(/\s+/g, ' ').trim()
+  const text = label.normalize('NFC').replace(/\s+/g, ' ').trim()
   if (!text) return undefined
-  for (const [kind, pattern] of DESTRUCTIVE_LABELS) {
+  for (const [kind, pattern] of [...DESTRUCTIVE_LABELS, ...FOREIGN_LABELS]) {
     if (pattern.test(text)) return kind
   }
   return undefined
