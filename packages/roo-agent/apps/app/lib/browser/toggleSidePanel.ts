@@ -57,13 +57,47 @@ export async function prepareTabSidePanel(tabId: number): Promise<void> {
   }
 }
 
+/**
+ * Keeps the panel registered in the tab in front and in tabs where it is open,
+ * and nowhere else. When a registered tab closes or is put to sleep, the browser
+ * closes the panel of the tab in front with it: both have the same key.
+ */
+export async function preparePanelInFront(tabId: number): Promise<void> {
+  await inTurn(() => prepareTabSidePanel(tabId))
+  await inTurn(async () => {
+    const { windowId } = await chrome.tabs.get(tabId)
+    const behind = await chrome.tabs.query({ windowId, active: false })
+    const registered = await Promise.all(
+      behind.map(async ({ id }) =>
+        id !== undefined &&
+        (await chrome.sidePanel.getOptions({ tabId: id })).enabled &&
+        !(await panelIsOpen({ tabId: id }))
+          ? id
+          : undefined,
+      ),
+    )
+    for (const id of registered) {
+      if (id === undefined) continue
+      // Taking a registration back closes an open panel in front as well.
+      const [front] = await chrome.tabs.query({ windowId, active: true })
+      if (front?.id === undefined || front.id === id) return
+      if (await panelIsOpen({ tabId: front.id })) return
+      await chrome.sidePanel.setOptions({ tabId: id, enabled: false })
+    }
+  })
+}
+
 /** Opens a captured target; never queries whichever tab became active meanwhile. */
 export function openSidePanel(
   target: SidePanelTarget,
 ): Promise<SidePanelToggleResult> {
-  return forTab(target.tabId, async () => {
-    await prepareTabSidePanel(target.tabId)
-    return panelToggle({ tabId: target.tabId, open: true })
+  return forTab(target.tabId, () => prepareAndOpen(target.tabId))
+}
+
+function prepareAndOpen(tabId: number): Promise<SidePanelToggleResult> {
+  return inTurn(async () => {
+    await prepareTabSidePanel(tabId)
+    return panelToggle({ tabId, open: true })
   })
 }
 
@@ -86,11 +120,10 @@ export function toggleSidePanel(
   target: SidePanelTarget,
 ): Promise<SidePanelToggleResult> {
   return forTab(target.tabId, async () => {
-    await prepareTabSidePanel(target.tabId)
     if (await panelIsOpen({ tabId: target.tabId })) {
       return closeTabPanel(target.tabId)
     }
-    return panelToggle({ tabId: target.tabId, open: true })
+    return prepareAndOpen(target.tabId)
   })
 }
 
@@ -103,6 +136,15 @@ async function closeTabPanel(tabId: number): Promise<SidePanelToggleResult> {
   await panelToggle({ tabId, open: false })
   await chrome.sidePanel.close({ tabId })
   return { opened: false }
+}
+
+// Registering, opening and taking a registration back wait for each other, so
+// that no panel opens between the check for one and what would close it.
+let turn: Promise<unknown> = Promise.resolve()
+function inTurn<T>(action: () => Promise<T>): Promise<T> {
+  const next = turn.catch(() => undefined).then(action)
+  turn = next
+  return next
 }
 
 // Serialize extension actions per tab across asynchronous API calls. Native
