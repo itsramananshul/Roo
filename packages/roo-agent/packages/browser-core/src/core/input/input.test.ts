@@ -10,7 +10,7 @@ import { Input } from './input'
  * event carries the `selectAll` editing command, a click leaves the caret where
  * it lands (the middle of the text) and a triple-click selects one paragraph.
  */
-function fakeEditor(initial: string) {
+function fakeEditor(initial: string, options: { insideEditor?: boolean } = {}) {
   const state = { text: initial, start: 0, end: 0, triples: 0 }
   const insert = (s: string) => {
     state.text =
@@ -32,6 +32,9 @@ function fakeEditor(initial: string) {
       }: {
         functionDeclaration: string
       }) => {
+        if (fn.includes('for(var parent=this.parentElement')) {
+          return { result: { value: options.insideEditor === true } }
+        }
         if (fn.includes('selectNodeContents')) {
           state.start = 0
           state.end = state.text.length
@@ -151,6 +154,16 @@ describe('Input.fill on a contenteditable editor', () => {
       input.fill('e1', 'abcdefgh', { signal: controller.signal }),
     ).rejects.toThrow()
     expect(state.text).toBe('abc')
+  })
+
+  it('refuses to fill a paragraph inside a rich-text editor', async () => {
+    const { state, input } = fakeEditor(OLD, { insideEditor: true })
+    const answer = await input
+      .fill('e1', 'Revised paragraph.')
+      .then(String, String)
+    expect(answer).toContain('rich-text editor')
+    expect(state.text).toBe(OLD)
+    expect(state.triples).toBe(0)
   })
 
   it('refuses to type when the editor could not be cleared', async () => {

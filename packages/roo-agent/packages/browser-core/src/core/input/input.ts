@@ -10,6 +10,7 @@ import { type EnterOutcome, enterText } from './enter-text'
 import {
   type FieldText,
   isEmptyInput,
+  isInsideRichTextEditor,
   readFieldText,
   selectFieldContents,
 } from './field'
@@ -291,6 +292,13 @@ export class Input {
     onReplaced?: (backendNodeId: number) => void,
     frameId?: FrameId,
   ): Promise<{ x: number; y: number } | undefined> {
+    if (
+      await isInsideRichTextEditor(session, clickedNodeId).catch(() => false)
+    ) {
+      throw new Error(
+        'fill: this element is a part of a rich-text editor, and filling it would replace the whole editor. Nothing was typed. Fill the editor itself (the outer editable element) with its complete new text instead.',
+      )
+    }
     await scrollIntoView(session, clickedNodeId)
     const picker = await setPickerValue(session, clickedNodeId, value)
     if (picker !== undefined) {
