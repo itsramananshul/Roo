@@ -19,6 +19,7 @@ import {
   forgetExcludedPages,
   purgeExpired,
 } from './lib/browsing-memory/browsing-store'
+import { DbConversationStore } from './lib/conversations/conversation-store'
 import {
   cleanOldSessions,
   ensureDataDir,
@@ -30,6 +31,7 @@ import {
 } from './lib/data-dir'
 import { initializeDb } from './lib/db'
 import { identity } from './lib/identity'
+import { removeIncognitoLeftovers } from './lib/incognito-files'
 import {
   hasInstallationId,
   loadOrCreateInstallationId,
@@ -183,6 +185,10 @@ export class Application {
       // The ID is written after the first successful start.
       usedBefore: hasInstallationId(getDataDir()),
     })
+    const conversations = new DbConversationStore()
+    await removeIncognitoLeftovers(
+      async (id) => (await conversations.get(id)) !== null,
+    )
 
     try {
       await forgetExcludedPages()

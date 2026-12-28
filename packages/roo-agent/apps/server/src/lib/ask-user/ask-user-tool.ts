@@ -23,6 +23,7 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { busyTabAdvice } from '@roo/browser-mcp/tools/busy-tab'
 import {
   probeChallenge,
   showsSignInForm,
@@ -37,16 +38,24 @@ import {
   noteAskedOutcome,
   noteUserAsked,
   settleChallengeHandoff,
+  wasStepLeft,
 } from '@roo/browser-mcp/tools/challenge-handoff'
 import {
   defineTool,
   errorResult,
   executeTool,
   type ToolContext,
+  type ToolResult,
   textResult,
 } from '@roo/browser-mcp/tools/framework'
 import { frontPage } from '@roo/browser-mcp/tools/private-tabs'
 import {
+  isSignInPage,
+  type OpenSiteTab,
+  otherSignedInTab,
+} from '@roo/browser-mcp/tools/signed-in-tab'
+import {
+  busyTabRefusal,
   otherAgentRefusal,
   pageHeldByOther,
 } from '@roo/browser-mcp/tools/tab-guard'
@@ -67,6 +76,7 @@ import {
   MAX_ASK_CLOSE_TABS,
   MAX_ASK_QUESTION_CHARS,
 } from './ask-user-broker'
+import { type PageStep, pageStep } from './page-step'
 
 async function probePageChallenge(ctx: ToolContext, pageId: number) {
   try {
@@ -118,8 +128,8 @@ export function formatAskUserResponse(response: AskUserResponse): string {
 }
 
 /**
- * The page a takeover hands over: the one the agent named, else the panel's
- * active tab, else the tab in front (never another chat's private one).
+ * The page a takeover hands over: the one the agent named, else (in Full
+ * access) the sign-in page it used last, else the panel's active tab, else the tab in front (never another chat's private one).
  */
 async function resolveTakeoverPage(
   ctx: ToolContext,
@@ -127,6 +137,8 @@ async function resolveTakeoverPage(
   browserContext: BrowserContext | undefined,
 ): Promise<number | undefined> {
   if (page !== undefined) return page
+  const signIn = await ownSignInPage(ctx).catch(() => undefined)
+  if (signIn !== undefined) return signIn
   const active = browserContext?.activeTab
   if (active?.pageId !== undefined) return active.pageId
   if (active?.id !== undefined) {
@@ -136,6 +148,17 @@ async function resolveTakeoverPage(
     if (resolved !== undefined) return resolved
   }
   return (await frontPage(ctx))?.pageId
+}
+
+/** The page a Full access agent used last, when that asks to sign in. */
+async function ownSignInPage(ctx: ToolContext): Promise<number | undefined> {
+  if (!ctx.fullAccess || !ctx.caller) return undefined
+  const pages = await ctx.session.pages.list()
+  const tabId = tabOwnershipOf(ctx.session).lastUsedBy(ctx.caller.id, (id) =>
+    pages.some((page) => page.tabId === id),
+  )
+  const last = pages.find((page) => page.tabId === tabId)
+  return last && (await isSignInPage(ctx, last)) ? last.pageId : undefined
 }
 
 /**
@@ -156,7 +179,11 @@ async function resolveOwnTakeoverPage(
   if (pageId === undefined || !pageHeldByOther(ctx.session, ctx.caller, pageId))
     return { pageId }
   return page !== undefined
-    ? { refusal: otherAgentRefusal(ctx.session, 'ask_user', page) }
+    ? {
+        refusal:
+          busyTabRefusal(ctx.session, ctx.caller, page) ??
+          otherAgentRefusal(ctx.session, 'ask_user', page),
+      }
     : { pageId: undefined }
 }
 
@@ -254,6 +281,7 @@ interface HandedPage {
 async function handOverPage(
   ctx: ToolContext,
   startPageId: number,
+  step: PageStep | undefined,
 ): Promise<HandedPage> {
   let pageId = startPageId
   // Best effort: a tab that cannot be raised is still the tab the card
@@ -265,6 +293,8 @@ async function handOverPage(
     ctx.session,
     pageId,
     challenge ?? { provider: 'takeover' },
+    Date.now(),
+    ctx.caller?.id,
   )
   const isCurrent = () => challengeHandoffOf(ctx.session, pageId) === handoff
   let stopWatching: (() => void) | undefined
@@ -295,6 +325,7 @@ async function handOverPage(
           pageId,
           [startUrl, ctx.session.pages.getInfo(pageId)?.url],
           'declined' in response,
+          step,
         )
       }
       if (response.kind === 'takeover' && !('done' in response)) release()
@@ -309,10 +340,14 @@ async function preparePage(
   kind: AskUserKind,
   requested: number | undefined,
   browserContext: BrowserContext | undefined,
+  /** An outside client's run has no end after which it could ask again. */
+  isInChat: boolean,
   openTakeover: (pageId: number) => AskUserRequest | undefined,
 ): Promise<
   | { page?: AskUserPage; handed?: HandedPage; open?: AskUserRequest }
   | { refusal: string }
+  /** The answer when the user is not asked at all. */
+  | { instead: ToolResult }
 > {
   if (kind !== 'takeover' && requested === undefined) return {}
   const resolved = await resolveOwnTakeoverPage(ctx, requested, browserContext)
@@ -321,8 +356,32 @@ async function preparePage(
   if (pageId === undefined) return {}
   const open = kind === 'takeover' ? openTakeover(pageId) : undefined
   if (open) return { open }
+  if (kind === 'takeover' && ctx.fullAccess) {
+    const signedIn = await otherSignedInTab(ctx, pageId).catch(() => undefined)
+    if (signedIn) {
+      return {
+        instead: textResult(useOpenTab(ctx, signedIn), {
+          kind: 'takeover',
+          fullAccess: true,
+          page: signedIn.pageId,
+        }),
+      }
+    }
+  }
+  const step = kind === 'takeover' ? await pageStep(ctx, pageId) : undefined
+  if (step && isInChat) {
+    const url = ctx.session.pages.getInfo(pageId)?.url
+    if (wasStepLeft(ctx.session, ctx.caller?.id, url, pageId, step)) {
+      return {
+        instead: textResult(stepLeft(pageId), {
+          kind: 'takeover',
+          page: pageId,
+        }),
+      }
+    }
+  }
   const handed =
-    kind === 'takeover' ? await handOverPage(ctx, pageId) : undefined
+    kind === 'takeover' ? await handOverPage(ctx, pageId, step) : undefined
   const page = await describePage(ctx.session, pageId).catch(() => ({ pageId }))
   return { page, handed }
 }
@@ -390,6 +449,25 @@ function watchTab(
 export const FULL_ACCESS_APPROVAL =
   'The user was not asked: they chose Full access, which is their yes to everything their task needs. If the task calls for this step, do it now. If it goes beyond what they asked for, leave it out and say so at the end.'
 
+/**
+ * The answer to a question in Full access, where the chat never stops for one.
+ * A scheduled task may still ask: nobody reads its reply while it runs.
+ */
+export const FULL_ACCESS_QUESTION =
+  'The user was not asked: in Full access nothing stops for a question. Look it up in their open tabs, pages, files or this conversation, else pick the most reasonable option and go on, and say at the end what you chose. If only they can know it and nothing works without it, finish everything else first and ask in your final message. For a login, password, CAPTCHA, code or payment on a page use kind "takeover".'
+
+function useOpenTab(ctx: ToolContext, tab: OpenSiteTab): string {
+  const found = `The user was not asked. Page ${tab.pageId}${tab.title ? ` (${JSON.stringify(tab.title.slice(0, 80))})` : ''} is an open tab of the site this sign-in is for and shows no sign-in form, so they are probably signed in there`
+  if (tab.isBusy && ctx.caller) {
+    return `${found}, but another chat is working in it. ${busyTabAdvice(ctx.session, ctx.caller.id, tab.pageId).text}`
+  }
+  return `${found}. Full access lets you work in it: take that page and go on there, and do not open a copy of it, because a copy may ask to sign in again. Ask for the sign-in only if that page stops you too.`
+}
+
+function stepLeft(pageId: number): string {
+  return `The user was not asked again: they were already asked for this in this run, and page ${pageId} still needs it. Do not ask for it again. Reach the goal another way (another page or source), or finish everything else and say at the end what is missing.`
+}
+
 export interface AskUserToolOptions {
   broker?: AskUserBroker
   /** Injectable for tests; defaults to the browser `snapshot` tool. */
@@ -411,7 +489,7 @@ export function createAskUserToolFactory(
       description:
         'Pause and ask the user, then continue with their answer. kind "question" asks for information (offer `choices` when there are a few likely answers); "approval" asks before a risky or irreversible step (paying, sending, deleting); when the user asked you to close their own tabs, ask one "approval" with `close_pages` listing every page to close (the card lists them), and once approved close them with tabs action="close"; "takeover" hands the user a tab to do something themselves and waits for Done. Use takeover when a page shows a captcha, human verification or login wall. The user may answer from the side panel or their phone; the run waits as long as it takes.',
       fullAccessDescription:
-        'Ask the user only for what only they have, then continue with their answer. kind "question" asks for information you cannot find (offer `choices` when there are a few likely answers); "takeover" hands the user a tab to do something only they can do (a login, password, CAPTCHA, 2FA code, payment details) and waits for Done. In Full access only use those two kinds for what only the user can provide, and do everything else yourself; never stop for permission. The user may answer from the side panel or their phone; the run waits as long as it takes.',
+        'Hand the user a tab for what only they can do there: kind "takeover" for a login, password, CAPTCHA, 2FA code or payment details, then it waits for Done and you go on in that tab. Before you ask for a login, look in their open tabs: they may be signed in to the site already, and you may work in those tabs. The user chose Full access, so nothing else stops for them: an "approval" is never asked, and a "question" only in a scheduled task that cannot go on without the answer. The user may answer from the side panel or their phone; the run waits as long as it takes.',
       input: z.object({
         question: z
           .string()
@@ -456,6 +534,13 @@ export function createAskUserToolFactory(
             fullAccess: true,
           })
         }
+        const inFullAccessChat = ctx.fullAccess && ctx.attended !== false
+        if (inFullAccessChat && args.kind === 'question') {
+          return textResult(FULL_ACCESS_QUESTION, {
+            kind: 'question',
+            fullAccess: true,
+          })
+        }
         // Checked first, so a refusal leaves nothing set up to undo.
         const close = await resolveCloseTabs(ctx, args.kind, args.close_pages)
         if ('refusal' in close) return errorResult(close.refusal)
@@ -465,9 +550,11 @@ export function createAskUserToolFactory(
           args.kind,
           args.page,
           scope.getBrowserContext(),
+          scope.conversationId !== undefined,
           (pageId) => broker.openTakeover(scope.conversationId, pageId),
         )
         if ('refusal' in target) return errorResult(target.refusal)
+        if ('instead' in target) return target.instead
         // The page is the user's already: wait with them, no second card.
         if (target.open) return await collect(target.open, ctx)
         const { page, handed } = target
@@ -641,18 +728,19 @@ async function awaitAnswer(
     ) {
       text += `\nPage ${pageId} is yours again: go on in this same tab. Do not open the site in another tab and do not ask the user to sign in again.`
     }
-    const handoff = challengeHandoffOf(ctx.session, pageId)
-    if (handoff) {
-      const challenge = await probePageChallenge(ctx, pageId)
+    const challenge = await probePageChallenge(ctx, pageId)
+    const step = await pageStep(ctx, pageId)
+    // A login may have ended on another site than it began on.
+    noteAskedOutcome(
+      ctx.session,
+      ctx.caller?.id,
+      pageId,
+      ctx.session.pages.getInfo(pageId)?.url,
+      challenge !== null,
+      step?.isKnown ? step.key : undefined,
+    )
+    if (challengeHandoffOf(ctx.session, pageId)) {
       const settled = settleChallengeHandoff(ctx.session, pageId, challenge)
-      // A login may have ended on another site than it began on.
-      noteAskedOutcome(
-        ctx.session,
-        ctx.caller?.id,
-        pageId,
-        ctx.session.pages.getInfo(pageId)?.url,
-        challenge !== null,
-      )
       const solver = describeSolverState(settled)
       if (solver) text += `\n${solver}`
       if (!challenge && (await signInStillShows(ctx, pageId))) {

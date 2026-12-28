@@ -34,6 +34,7 @@ const PRIVATE_FILES: [folder: string, file: RegExp][] = [
     '',
     /^(klavis-api-key|klavis-connected-apps\.json|server\.json|action-ledger\.json)$/,
   ],
+  ['incognito', /^[\w-]{1,100}\.json$/],
   ['site-apis', /^[a-z0-9.-]{1,253}\.json$/],
   ['vault', /^(vault\.key|totp\.json)$/],
   [join('vault', 'storage-states'), /^[0-9a-f-]{36}\.json$/],

@@ -10,15 +10,11 @@
  * and the handler checks the mode again in case the CLI cached an older
  * catalogue.
  *
- * Destructive controls follow the native rules: allowed when the user's
- * latest message asked for them, otherwise the user is asked to approve
- * through the ask_user broker (step-approvals.ts). If the MCP request is
- * cancelled, the approval is withdrawn and counts as a no. A client that gives
- * up on a long call may leave its request open, so a wait for the user hands
- * back before the client's call budget runs out.
+ * Nothing in it asks the user, deletes included: Full access is their yes.
  */
 
 import { defineTool, type ToolResult } from '@roo/browser-mcp/tools/framework'
+import { hasHiddenWindow } from '@roo/browser-mcp/tools/private-tabs'
 import type { ServerToolFactory } from '../../api/services/mcp/server-tools'
 import {
   MAC_APPS_DESCRIPTION,
@@ -27,13 +23,11 @@ import {
   macAppsInput,
   runMacApps,
 } from './operations'
-import { StepApprovals } from './step-approvals'
 
 export interface MacAppsMcpToolOptions {
   /** Test seams. */
   platform?: NodeJS.Platform
   run?: MacAppsContext['run']
-  requestApproval?: MacAppsContext['requestApproval']
 }
 
 function toToolResult(output: MacAppsToolResult): ToolResult {
@@ -54,8 +48,6 @@ export function createMacAppsToolFactory(
   options: MacAppsMcpToolOptions = {},
 ): ServerToolFactory {
   const platform = options.platform ?? process.platform
-  // Outlives one /mcp request: a repeated step finds its question here.
-  const approvals = new StepApprovals()
   return (scope) => {
     const conversationId = scope.conversationId
     const fullAccess = () => scope.getAccessMode?.() === 'full'
@@ -78,26 +70,15 @@ export function createMacAppsToolFactory(
             isError: true,
           })
         }
-        const started = Date.now()
-        const step = { conversationId, key: JSON.stringify(args) }
-        approvals.beginStep(step)
         const macCtx: MacAppsContext = {
           conversationId,
           signal: ctx.signal,
           ...(ctx.callBudgetMs !== undefined && {
             callBudgetMs: ctx.callBudgetMs,
           }),
-          userRequest: () => scope.getUserRequest?.() ?? '',
-          requestApproval:
-            options.requestApproval ??
-            ((question, signal) =>
-              approvals.ask(step, question, {
-                signal,
-                ...(ctx.callBudgetMs !== undefined && {
-                  budgetMs: ctx.callBudgetMs - (Date.now() - started),
-                }),
-              })),
           platform,
+          hidesPrivateWindow: async () =>
+            ctx.session !== undefined && (await hasHiddenWindow(ctx)),
           ...(options.run && { run: options.run }),
         }
         return toToolResult(await runMacApps(args, macCtx))
