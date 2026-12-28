@@ -371,7 +371,7 @@ export function describeSolverState(
     case 'solving':
       return `Solver state: solving (handed to the user ${seconds}s ago). Do not navigate, reload or close this tab; wait with ask_user_wait.`
     case 'unsolved':
-      return 'Solver state: unsolved. The user finished but the check is still showing; ask them again or report the blocker.'
+      return 'Solver state: unsolved. The user finished but the check is still showing. Do not ask for the same thing again; try another way or report it.'
     case 'solved':
       return 'Solver state: solved.'
     case 'unavailable':

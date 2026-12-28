@@ -33,6 +33,17 @@ describe('captcha hand-off solver state', () => {
     )
   })
 
+  it('says not to ask again when the check still shows after Done', () => {
+    const session = {}
+    beginChallengeHandoff(session, 4, detection, 1_000)
+    settleChallengeHandoff(session, 4, detection)
+    const text = describeSolverState(challengeHandoffOf(session, 4), true)
+    expect(text).toContain('unsolved')
+    expect(text).toContain('Do not ask for the same thing again')
+    expect(text).toContain('try another way or report it')
+    expect(text).not.toMatch(/ask them again/i)
+  })
+
   it('reports unavailable in an unattended run', () => {
     expect(describeSolverState(undefined, false)).toContain('unavailable')
     expect(describeSolverState(undefined, undefined)).toBeNull()
