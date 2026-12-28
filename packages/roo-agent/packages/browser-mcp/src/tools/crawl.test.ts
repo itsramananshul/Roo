@@ -1080,6 +1080,20 @@ describe('crawl tool', () => {
     const data = result.structuredContent as Structured
     expect(data.stopReason).toBe('robots')
     expect(textOf(result)).toContain('robots.txt')
+
+    // Whoever ignores robots.txt does not need its answer.
+    const ignoring = await executeTool(
+      crawl,
+      {
+        url: 'https://slowrobots.test/list',
+        mode: 'sitemap',
+        respectRobots: false,
+      },
+      { session },
+    )
+    expect((ignoring.structuredContent as Structured).stopReason).not.toBe(
+      'robots',
+    )
     expect(browser.pages.size).toBe(0)
   })
 
@@ -1520,6 +1534,15 @@ describe('crawl tool', () => {
       const rest = await run(site, { ...args, resume: true })
       expect(rest.data.items).toBe(6)
       expect(rest.browser.visits).not.toContain(`${www}/shop?page=3`)
+    })
+
+    it('says so when the robots.txt there cannot be read', async () => {
+      const { browser, data } = await run(
+        { ...shop, [`${www}/robots.txt`]: { status: 503, body: '' } },
+        { url: start, target: 'products: name, price' },
+      )
+      expect(data.stopReason).toBe('robots')
+      expect(browser.visits).not.toContain(`${www}/shop?page=2`)
     })
 
     it('uses the sitemap there', async () => {
