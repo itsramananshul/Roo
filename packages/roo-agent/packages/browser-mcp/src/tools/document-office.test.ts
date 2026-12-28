@@ -1071,6 +1071,125 @@ describe('document_pptx', () => {
     expect(wrappedSlide).not.toContain('sz="1800"')
   })
 
+  /** Text and font sizes of each slide, the cover first. */
+  async function slidesOf(result: ToolResult) {
+    const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+    const slides: Array<{ text: string; sizes: number[] }> = []
+    for (let number = 1; ; number++) {
+      const xml = await zip
+        .file(`ppt/slides/slide${number}.xml`)
+        ?.async('string')
+      if (xml === undefined) return slides
+      slides.push({
+        text: [...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)]
+          .map((match) => match[1])
+          .join(' '),
+        sizes: [...xml.matchAll(/sz="(\d+)"/g)].map((match) => +match[1] / 100),
+      })
+    }
+  }
+  const words = (count: number, name: string) =>
+    Array.from({ length: count }, (_, index) => `${name}${index + 1}`)
+
+  it('goes on on a further slide when bullets do not fit at a readable size', async () => {
+    const bullets = words(12, 'START').map(
+      (start, index) =>
+        `${start} ${'The regional teams agreed on the new process. '.repeat(6)}END${index + 1}`,
+    )
+    const result = await executeTool(
+      document_pptx,
+      {
+        title: 'Deck',
+        slides: [
+          { title: 'Agreed points', bullets, notes: 'Say hello' },
+          { title: 'Next' },
+        ],
+      },
+      { session },
+    )
+    const slides = await slidesOf(result)
+    expect(slides.length).toBeGreaterThan(3)
+    expect(slides[1].text).toStartWith('Agreed points START1 ')
+    for (const slide of slides.slice(2, -1)) {
+      expect(slide.text).toStartWith('Agreed points (continued) START')
+    }
+    const all = slides.map((slide) => slide.text).join(' ')
+    for (const mark of [...words(12, 'START'), ...words(12, 'END')]) {
+      expect(all).toMatch(new RegExp(`\\b${mark}\\b`))
+    }
+    // The page number is the only small text, and counts every slide.
+    slides.slice(1).forEach(({ text, sizes }, index) => {
+      expect(new Set(sizes.filter((size) => size < 12))).toEqual(new Set([10]))
+      expect(text).toEndWith(` ${index + 1}`)
+    })
+    expect(result.structuredContent).toMatchObject({ slides: slides.length })
+    expect((result.content[0] as { text: string }).text).toContain(
+      `${slides.length - 3} slide(s) marked "(continued)"`,
+    )
+  })
+
+  it('keeps every word of a bullet, heading or deck title too long for a slide', async () => {
+    const result = await executeTool(
+      document_pptx,
+      {
+        title: words(300, 'deck').join(' '),
+        subtitle: words(400, 'sub').join(' '),
+        slides: [
+          {
+            title: words(200, 'head').join(' '),
+            bullets: [words(900, 'point').join(' '), '\u4e00'.repeat(2000)],
+          },
+        ],
+      },
+      { session },
+    )
+    const slides = await slidesOf(result)
+    const all = slides.map((slide) => slide.text).join(' ')
+    const shown = new Set(all.split(/[\s\u2026]+/))
+    const lost = [
+      ...words(300, 'deck'),
+      ...words(400, 'sub'),
+      ...words(200, 'head'),
+      ...words(900, 'point'),
+    ].filter((word) => !shown.has(word))
+    expect(lost).toEqual([])
+    expect(all.match(/\u4e00/g)).toHaveLength(2000)
+    const small = slides.flatMap(({ sizes }) => sizes).filter((n) => n < 12)
+    expect(new Set(small)).toEqual(new Set([10]))
+  })
+
+  it('gives capitals the room they take', async () => {
+    const slideCount = async (bullet: string) => {
+      const result = await executeTool(
+        document_pptx,
+        { title: 'Deck', slides: [{ title: 'Points', bullets: [bullet] }] },
+        { session },
+      )
+      return (await slidesOf(result)).length
+    }
+    const text = 'warning maximum workload management '.repeat(33)
+    expect(await slideCount(text)).toBe(2)
+    expect(await slideCount(text.toUpperCase())).toBe(3)
+  })
+
+  it('shrinks a long deck title instead of running off the first slide', async () => {
+    const coverOf = async (title: string) => {
+      const result = await executeTool(
+        document_pptx,
+        { title, slides: [{ title: 'Intro' }] },
+        { session },
+      )
+      const slides = await slidesOf(result)
+      expect(slides).toHaveLength(2)
+      expect(slides[0].text).toBe(title)
+      return slides[0].sizes[0]
+    }
+    expect(await coverOf('Quarterly review')).toBe(40)
+    const long = await coverOf(words(40, 'word').join(' '))
+    expect(long).toBeLessThan(40)
+    expect(long).toBeGreaterThanOrEqual(18)
+  })
+
   it('gives wide characters the room they take', async () => {
     const sizeOf = async (bullet: string) => {
       const result = await executeTool(

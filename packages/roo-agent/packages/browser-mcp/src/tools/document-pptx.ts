@@ -43,23 +43,35 @@ function xmlSafeText(value: string): string {
 }
 
 const BULLET_FONT_MAX = 18
-const BULLET_FONT_MIN = 9
+/** Smaller text cannot be read in a room; what does not fit goes on a further slide. */
+const BULLET_FONT_MIN = 12
 const BULLET_BOX_WIDTH_IN = 8.7
 const BULLET_BOX_HEIGHT_IN = 3.45
 const BULLET_INDENT_IN = 0.25
 const TITLE_FONT_MAX = 28
-const TITLE_FONT_MIN = 10
+const TITLE_FONT_MIN = 12
 const TITLE_BOX_WIDTH_IN = 8.8
 const TITLE_BOX_HEIGHT_IN = 0.88
 const LINE_SPACING = 1.2
+/** The deck title stands on its bottom edge and grows upwards, the subtitle down. */
+const COVER_BOX_WIDTH_IN = 8
+const DECK_TITLE_BOX_HEIGHT_IN = 2.7
+const DECK_TITLE_FONT_MAX = 40
+const DECK_TITLE_FONT_MIN = 18
+const SUBTITLE_BOX_HEIGHT_IN = 1.6
+const SUBTITLE_FONT_MAX = 18
+const SUBTITLE_FONT_MIN = 12
+const CONTINUED = ' (continued)'
 
 /** Characters that are about as wide as they are high. */
 const WIDE_CHARACTER =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uff60]/gu
 
-/** Length in average Latin characters; a wide character counts as two. */
+/** Length in average Latin characters; wide ones count as two, capitals as 1.35. */
 function shownLength(word: string): number {
-  return word.length + (word.match(WIDE_CHARACTER)?.length ?? 0)
+  const wide = word.match(WIDE_CHARACTER)?.length ?? 0
+  const capitals = word.match(/\p{Lu}/gu)?.length ?? 0
+  return word.length + wide + capitals * 0.35
 }
 
 /**
@@ -98,45 +110,136 @@ function wrappedLineCount(
   return Math.max(1, lines)
 }
 
-/** Largest bullet size (up to 18pt) whose wrapped lines fit the slide body. */
-function bulletFontSize(bullets: readonly string[]): number {
-  for (
-    let fontSize = BULLET_FONT_MAX;
-    fontSize >= BULLET_FONT_MIN;
-    fontSize--
-  ) {
-    const lines = bullets.reduce(
-      (sum, text) =>
-        sum +
-        wrappedLineCount(
-          xmlSafeText(text),
-          fontSize,
-          BULLET_BOX_WIDTH_IN,
-          BULLET_INDENT_IN,
-          0.5,
-        ),
-      0,
-    )
-    const heightIn = (lines * fontSize * LINE_SPACING * 1.2) / 72
-    if (heightIn <= BULLET_BOX_HEIGHT_IN) return fontSize
+/** More than this never fits on one slide at a readable size. */
+const MAX_SLIDE_CHARS = 5000
+
+/**
+ * Cuts text where `fits` ends, between words if there are any. The first part
+ * is never empty, so cutting again and again comes to an end.
+ */
+function cutToFit(
+  text: string,
+  fits: (part: string) => boolean,
+): [part: string, rest: string] {
+  const ends = Array.from(
+    new Intl.Segmenter().segment(text.slice(0, MAX_SLIDE_CHARS)),
+    ({ index, segment }) => index + segment.length,
+  )
+  let low = 0
+  let high = ends.length - 1
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (fits(text.slice(0, ends[middle]))) low = middle
+    else high = middle - 1
   }
-  return BULLET_FONT_MIN
+  let end = ends[low] ?? text.length
+  const space = text.slice(0, end + 1).search(/\s\S*$/)
+  // Text without spaces between words (Chinese, Japanese) is cut anywhere.
+  if (space > end / 2) end = space
+  return [text.slice(0, end).trimEnd(), text.slice(end).trimStart()]
 }
 
-/** Largest heading size (up to 28pt) that fits above the accent line. */
-function titleFontSize(title: string): number {
-  for (let fontSize = TITLE_FONT_MAX; fontSize >= TITLE_FONT_MIN; fontSize--) {
-    const lines = wrappedLineCount(
-      xmlSafeText(title),
-      fontSize,
-      TITLE_BOX_WIDTH_IN,
-      0,
-      0.55,
-    )
-    const heightIn = (lines * fontSize * 1.2) / 72
-    if (heightIn <= TITLE_BOX_HEIGHT_IN) return fontSize
+interface TextBox {
+  widthIn: number
+  heightIn: number
+  fontMax: number
+  fontMin: number
+}
+
+const HEADING_BOX: TextBox = {
+  widthIn: TITLE_BOX_WIDTH_IN,
+  heightIn: TITLE_BOX_HEIGHT_IN,
+  fontMax: TITLE_FONT_MAX,
+  fontMin: TITLE_FONT_MIN,
+}
+const DECK_TITLE_BOX: TextBox = {
+  widthIn: COVER_BOX_WIDTH_IN,
+  heightIn: DECK_TITLE_BOX_HEIGHT_IN,
+  fontMax: DECK_TITLE_FONT_MAX,
+  fontMin: DECK_TITLE_FONT_MIN,
+}
+const SUBTITLE_BOX: TextBox = {
+  widthIn: COVER_BOX_WIDTH_IN,
+  heightIn: SUBTITLE_BOX_HEIGHT_IN,
+  fontMax: SUBTITLE_FONT_MAX,
+  fontMin: SUBTITLE_FONT_MIN,
+}
+
+/**
+ * Text at the largest size that fits its box. What does not fit at the
+ * smallest one is cut off with "…" and returned as `rest`.
+ */
+function fitText(
+  text: string,
+  box: TextBox,
+  suffix = '',
+): { text: string; fontSize: number; rest: string } {
+  const fits = (part: string, fontSize: number) => {
+    const lines = wrappedLineCount(part, fontSize, box.widthIn, 0, 0.55)
+    return (lines * fontSize * 1.2) / 72 <= box.heightIn
   }
-  return TITLE_FONT_MIN
+  for (let fontSize = box.fontMax; fontSize >= box.fontMin; fontSize--) {
+    if (fits(text + suffix, fontSize)) {
+      return { text: text + suffix, fontSize, rest: '' }
+    }
+  }
+  const [part, rest] = cutToFit(text, (each) =>
+    fits(`${each}…${suffix}`, box.fontMin),
+  )
+  return { text: `${part}…${suffix}`, fontSize: box.fontMin, rest }
+}
+
+interface Paragraph {
+  text: string
+  /** Off for text that goes on from a heading or from the slide before. */
+  bullet: boolean
+}
+
+/** Spreads paragraphs over as many slide bodies as they need at a font size. */
+function pagesAt(paragraphs: Paragraph[], fontSize: number): Paragraph[][] {
+  const maxLines = Math.floor(
+    (BULLET_BOX_HEIGHT_IN * 72) / (fontSize * LINE_SPACING * 1.2),
+  )
+  const linesOf = (text: string) =>
+    wrappedLineCount(text, fontSize, BULLET_BOX_WIDTH_IN, BULLET_INDENT_IN, 0.5)
+  const pages: Paragraph[][] = [[]]
+  let left = maxLines
+  const nextPage = () => {
+    pages.push([])
+    left = maxLines
+  }
+  for (const paragraph of paragraphs) {
+    let { text, bullet } = paragraph
+    let lines = linesOf(text)
+    // One that fits on a slide of its own stays whole.
+    if (lines > left && (lines <= maxLines || left < 3)) nextPage()
+    while (lines > left) {
+      const room = left
+      const [part, rest] = cutToFit(text, (each) => linesOf(each) <= room)
+      pages.at(-1)?.push({ text: part, bullet })
+      nextPage()
+      text = rest
+      bullet = false
+      lines = linesOf(text)
+    }
+    if (!text) continue
+    pages.at(-1)?.push({ text, bullet })
+    left -= lines
+  }
+  return pages.filter((page, index) => index === 0 || page.length > 0)
+}
+
+/** The fewest slides that hold the text, at the largest size that allows. */
+function bodyPages(paragraphs: Paragraph[]): {
+  pages: Paragraph[][]
+  fontSize: number
+} {
+  const fewest = pagesAt(paragraphs, BULLET_FONT_MIN)
+  for (let fontSize = BULLET_FONT_MAX; fontSize > BULLET_FONT_MIN; fontSize--) {
+    const pages = pagesAt(paragraphs, fontSize)
+    if (pages.length === fewest.length) return { pages, fontSize }
+  }
+  return { pages: fewest, fontSize: BULLET_FONT_MIN }
 }
 
 const slideInput = z
@@ -179,7 +282,7 @@ async function withRtlColumns(bytes: Buffer): Promise<Buffer> {
 export const document_pptx = defineTool({
   name: 'document_pptx',
   description:
-    'Create a PowerPoint (.pptx) presentation and save it as a file, returning its path. Give a deck title and one entry per slide with a heading and bullets; a title slide is generated from the title, and speaker notes are supported.',
+    'Create a PowerPoint (.pptx) presentation and save it as a file, returning its path. Give a deck title and one entry per slide with a heading and bullets; a title slide is generated from the title, and speaker notes are supported. Text that does not fit on a slide goes on on a further slide with the same heading.',
   input: z
     .object({
       title: z
@@ -227,40 +330,50 @@ export const document_pptx = defineTool({
       h: '100%',
       fill: { color: ACCENT_COLOR },
     })
-    cover.addText(xmlSafeText(args.title), {
+    const deckTitle = fitText(xmlSafeText(args.title), DECK_TITLE_BOX)
+    cover.addText(deckTitle.text, {
       ...rtlOptions(args.title),
       x: 0.9,
-      y: 1.9,
+      y: 0.5,
       w: 8.2,
-      h: 1.4,
-      fontSize: 40,
+      h: 2.8,
+      fontSize: deckTitle.fontSize,
       bold: true,
       color: TITLE_COLOR,
       valign: 'bottom',
     })
+    const subtitle = fitText(xmlSafeText(args.subtitle ?? ''), SUBTITLE_BOX)
     if (args.subtitle) {
-      cover.addText(xmlSafeText(args.subtitle), {
+      cover.addText(subtitle.text, {
         ...rtlOptions(args.subtitle),
         x: 0.9,
         y: 3.35,
         w: 8.2,
-        h: 0.8,
-        fontSize: 18,
+        h: 1.7,
+        fontSize: subtitle.fontSize,
         color: MUTED_COLOR,
         valign: 'top',
       })
     }
 
-    for (const [index, slide] of args.slides.entries()) {
+    let slideCount = 0
+    const addSlide = (
+      title: string,
+      suffix: string,
+      paragraphs: Paragraph[],
+      fontSize: number,
+    ) => {
       const current = pptx.addSlide()
+      slideCount += 1
       current.background = { color: 'FFFFFF' }
-      current.addText(xmlSafeText(slide.title), {
-        ...rtlOptions(slide.title),
+      const heading = fitText(title, HEADING_BOX, suffix)
+      current.addText(heading.text, {
+        ...rtlOptions(title),
         x: 0.6,
         y: 0.4,
         w: 8.8,
         h: 0.9,
-        fontSize: titleFontSize(slide.title),
+        fontSize: heading.fontSize,
         bold: true,
         color: TITLE_COLOR,
         valign: 'middle',
@@ -272,14 +385,13 @@ export const document_pptx = defineTool({
         h: 0.06,
         fill: { color: ACCENT_COLOR },
       })
-      if (slide.bullets?.length) {
-        const bulletsRtl = slide.bullets.some((text) => isRightToLeftText(text))
-        const fontSize = bulletFontSize(slide.bullets)
+      if (paragraphs.length > 0) {
+        const bodyRtl = paragraphs.some(({ text }) => isRightToLeftText(text))
         current.addText(
-          slide.bullets.map((text) => ({
-            text: xmlSafeText(text),
+          paragraphs.map(({ text, bullet }) => ({
+            text,
             options: {
-              bullet: true,
+              bullet,
               breakLine: true,
               ...rtlOptions(text),
               align: isRightToLeftText(text)
@@ -288,7 +400,7 @@ export const document_pptx = defineTool({
             },
           })),
           {
-            ...(bulletsRtl ? { rtlMode: true, align: 'right' as const } : {}),
+            ...(bodyRtl ? { rtlMode: true, align: 'right' as const } : {}),
             x: 0.65,
             y: 1.55,
             w: 8.7,
@@ -300,8 +412,7 @@ export const document_pptx = defineTool({
           },
         )
       }
-      if (slide.notes) current.addNotes(xmlSafeText(slide.notes))
-      current.addText(String(index + 1), {
+      current.addText(String(slideCount), {
         x: 9.1,
         y: 5.05,
         w: 0.6,
@@ -310,7 +421,39 @@ export const document_pptx = defineTool({
         color: MUTED_COLOR,
         align: 'right',
       })
+      return current
     }
+
+    const coverRest = [deckTitle.rest, subtitle.rest]
+      .filter(Boolean)
+      .map((text) => ({ text, bullet: false }))
+    if (coverRest.length > 0) {
+      const { pages, fontSize } = bodyPages(coverRest)
+      for (const page of pages) {
+        addSlide(xmlSafeText(args.title), CONTINUED, page, fontSize)
+      }
+    }
+    for (const slide of args.slides) {
+      const title = xmlSafeText(slide.title)
+      const { rest } = fitText(title, HEADING_BOX)
+      const { pages, fontSize } = bodyPages([
+        ...(rest ? [{ text: rest, bullet: false }] : []),
+        ...(slide.bullets ?? []).map((text) => ({
+          text: xmlSafeText(text),
+          bullet: true,
+        })),
+      ])
+      pages.forEach((page, index) => {
+        const added = addSlide(
+          title,
+          index > 0 ? CONTINUED : '',
+          page,
+          fontSize,
+        )
+        if (index === 0 && slide.notes) added.addNotes(xmlSafeText(slide.notes))
+      })
+    }
+    const furtherSlides = slideCount - args.slides.length
 
     const data = (await pptx.write({
       outputType: 'nodebuffer',
@@ -325,12 +468,16 @@ export const document_pptx = defineTool({
       content: bytes,
     })
     return textResult(
-      `Saved the presentation (${args.slides.length + 1} slides, ${bytes.length} bytes) to: ${path}`,
+      `Saved the presentation (${slideCount + 1} slides, ${bytes.length} bytes) to: ${path}${
+        furtherSlides > 0
+          ? `\n${furtherSlides} slide(s) marked "(continued)" were added for text that did not fit at a readable size.`
+          : ''
+      }`,
       {
         filename: path.split(/[\\/]/).pop() ?? path,
         path,
         bytes: bytes.length,
-        slides: args.slides.length + 1,
+        slides: slideCount + 1,
       },
     )
   },
