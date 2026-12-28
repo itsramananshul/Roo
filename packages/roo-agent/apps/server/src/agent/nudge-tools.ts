@@ -1,3 +1,4 @@
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { type ToolSet, tool } from 'ai'
 import { z } from 'zod'
 import { getConnectorCatalog } from '../api/services/klavis'
@@ -17,7 +18,11 @@ function sentinel(payload: Record<string, unknown>) {
   }
 }
 
-export function buildNudgeToolSet(): ToolSet {
+/**
+ * The connect card ends the turn until the user has connected the app, so Full
+ * access does not have it: the agent uses the browser instead.
+ */
+export function buildNudgeToolSet(accessMode?: ChatAccessMode): ToolSet {
   return {
     suggest_schedule: tool({
       description:
@@ -53,30 +58,32 @@ export function buildNudgeToolSet(): ToolSet {
           (output as { content: { text?: string }[] }).content[0]?.text ?? '',
       }),
     }),
-    suggest_app_connection: tool({
-      description: `BLOCKING DECISION - Call when the user's request relates to a Connect Apps service but you don't have MCP tools for it. Your response must contain ONLY this tool call with zero text. The appName must be one of: ${appNames}.`,
-      inputSchema: z.object({
-        appName: z
-          .string()
-          .describe(
-            'The name of the app to connect (must match a supported app name exactly)',
-          ),
-        reason: z
-          .string()
-          .describe(
-            'A brief, user-friendly explanation of why connecting this app would help',
-          ),
-      }),
-      execute: async (args) =>
-        sentinel({
-          type: 'app_connection',
-          appName: args.appName,
-          reason: args.reason,
+    ...((accessMode ?? 'full') !== 'full' && {
+      suggest_app_connection: tool({
+        description: `BLOCKING DECISION - Call when the user's request relates to a Connect Apps service but you don't have MCP tools for it. Your response must contain ONLY this tool call with zero text. The appName must be one of: ${appNames}.`,
+        inputSchema: z.object({
+          appName: z
+            .string()
+            .describe(
+              'The name of the app to connect (must match a supported app name exactly)',
+            ),
+          reason: z
+            .string()
+            .describe(
+              'A brief, user-friendly explanation of why connecting this app would help',
+            ),
         }),
-      toModelOutput: ({ output }) => ({
-        type: 'text',
-        value:
-          (output as { content: { text?: string }[] }).content[0]?.text ?? '',
+        execute: async (args) =>
+          sentinel({
+            type: 'app_connection',
+            appName: args.appName,
+            reason: args.reason,
+          }),
+        toModelOutput: ({ output }) => ({
+          type: 'text',
+          value:
+            (output as { content: { text?: string }[] }).content[0]?.text ?? '',
+        }),
       }),
     }),
   }

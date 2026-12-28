@@ -937,6 +937,30 @@ describe('fill_from_document tool', () => {
     },
   }
 
+  it('sends the agent to the user for a missing fact only outside Full access', async () => {
+    const browser = createFakeBrowser(
+      {
+        'https://forms.test/short':
+          '<html><body><label>Shoe size<input id="size" required></label></body></html>',
+      },
+      hooks,
+    )
+    const page = browser.open('https://forms.test/short')
+    const textFor = async (fullAccess: boolean) => {
+      const { content } = await executeTool(
+        fill_from_document,
+        { page, text: CV },
+        { session: browser.session, fullAccess },
+      )
+      return content.map((c) => (c.type === 'text' ? c.text : '')).join('')
+    }
+    expect(await textFor(false)).toContain('Ask the user')
+    const full = await textFor(true)
+    expect(full).toContain('Required fields still empty')
+    expect(full).not.toMatch(/ask the user/i)
+    expect(full).toContain('report what you cannot find')
+  })
+
   it('dry run returns the plan and changes nothing', async () => {
     const browser = createFakeBrowser(site, hooks)
     const page = browser.open('https://forms.test/apply')

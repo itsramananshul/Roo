@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'bun:test'
 import { GOAL_MANUAL_RULE } from '../../src/agent/goals'
+import { buildNudgeToolSet } from '../../src/agent/nudge-tools'
 import {
   type BuildSystemPromptOptions,
   buildSystemPrompt,
@@ -397,7 +398,28 @@ describe('external integrations', () => {
     expect(prompt).toContain('use browser automation')
     expect(prompt).toContain('report')
     expect(prompt).toContain('reconnect')
-    expect(buildRegular()).toContain('suggest_app_connection')
+    expect(buildRegular({ accessMode: 'auto' })).toContain(
+      'suggest_app_connection',
+    )
+  })
+
+  it('goes on in the browser in Full access instead of asking to connect an app', () => {
+    for (const accessMode of ['full', undefined] as const) {
+      const prompt = buildRegular({ accessMode, connectedApps: ['Slack'] })
+      expect(prompt).not.toContain('suggest_app_connection')
+      expect(prompt).toContain(
+        'Declined or not connected → use browser automation',
+      )
+      expect(prompt).toContain('suggest_schedule')
+      expect(Object.keys(buildNudgeToolSet(accessMode))).toEqual([
+        'suggest_schedule',
+      ])
+    }
+    for (const accessMode of ['auto', 'manual'] as const) {
+      expect(buildNudgeToolSet(accessMode)).toHaveProperty(
+        'suggest_app_connection',
+      )
+    }
   })
 })
 
@@ -407,7 +429,7 @@ describe('external integrations', () => {
 
 describe('nudges', () => {
   it('keeps the card-only behavior, triggers, and once-per-conversation cap', () => {
-    const prompt = buildRegular()
+    const prompt = buildRegular({ accessMode: 'auto' })
     expect(prompt).toContain('before any browser work')
     expect(prompt).toContain('ONLY this tool call and no other text')
     expect(prompt).toContain('suggest_schedule')

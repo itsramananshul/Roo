@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { accessModeSection } from '../../../../src/agent/access-mode-rules'
 import {
   acpWorkspaceDir,
   ensureAcpWorkspace,
@@ -54,6 +55,15 @@ describe('ensureAcpWorkspace', () => {
     expect(agents).toBe(ROO_ACP_INSTRUCTIONS)
     expect(claude).toContain('use only the MCP server named')
     expect(claude).toContain('browseros-neo')
+  })
+
+  it('gives no reason to stop that Full access does not have', () => {
+    // The file is the same in every mode; a stricter one adds its own rules.
+    expect(ROO_ACP_INSTRUCTIONS).toContain('or where your access mode says so')
+    expect(ROO_ACP_INSTRUCTIONS).not.toMatch(
+      /missing information|ambiguous options/,
+    )
+    expect(accessModeSection('auto')).toContain('information you cannot find')
   })
 
   it('is idempotent across repeated calls', async () => {

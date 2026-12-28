@@ -220,6 +220,7 @@ export const fill_from_document = defineTool({
             unused: plan.unusedFacts,
             dryRun: true,
             minConfidence: args.minConfidence,
+            fullAccess: ctx.fullAccess,
           }),
           {
             page: args.page,
@@ -272,6 +273,7 @@ export const fill_from_document = defineTool({
           unused: finalPlan.unusedFacts,
           dryRun: false,
           minConfidence: args.minConfidence,
+          fullAccess: ctx.fullAccess,
           readBack,
           failures: applied.failures,
         }),
@@ -878,6 +880,7 @@ function formatResult(input: {
   unused: Fact[]
   dryRun: boolean
   minConfidence: number
+  fullAccess?: boolean
   readBack?: ReadBack[]
   failures?: Array<{ field: string; label: string; error: string }>
 }): string {
@@ -906,7 +909,11 @@ function formatResult(input: {
   }
   if (input.missingRequired.length) {
     parts.push(
-      `Required fields still empty: ${input.missingRequired.join('; ')}. Ask the user or pass overrides.`,
+      `Required fields still empty: ${input.missingRequired.join('; ')}. ${
+        input.fullAccess
+          ? "Look the facts up in the user's other documents and pages and pass them as overrides; leave out and report what you cannot find."
+          : 'Ask the user or pass overrides.'
+      }`,
     )
   }
   if (input.unused.length) {

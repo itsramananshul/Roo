@@ -214,15 +214,12 @@ function getExternalIntegrations(
     ? '- Send, create, change or delete external data when the task calls for it, without asking.'
     : '- Confirm with the user before any action that sends, creates, modifies, or deletes external data.'
 
-  const guidance = options?.isScheduledTask
-    ? `- Before any Strata tool, check the connected list. Connected → use Strata (faster than browser automation, no navigation). Declined or not connected → use browser automation, never Strata. If an app needs to be connected, report it in your final result.
+  // Neither stops to have an app connected.
+  const guidance =
+    options?.isScheduledTask || fullAccess
+      ? `- Before any Strata tool, check the connected list. Connected → use Strata (faster than browser automation, no navigation). Declined or not connected → use browser automation, never Strata. If an app needs to be connected, report it in your final result.
 - Flow: discover the categories/actions, get_action_details for the parameter schema, then execute_action. Don't guess action names; use \`include_output_fields\` to limit output.
 - If \`execute_action\` returns an auth error, use browser automation instead and report in your final result that the app needs reconnecting; never open auth URLs yourself.
-${confirm}`
-    : fullAccess
-      ? `- Before any Strata tool, check the connected list. Connected → use Strata (faster than browser automation, no navigation). Declined → use browser automation, never Strata or a connection card. Neither → call \`suggest_app_connection\` for the user to connect, and carry on without Strata for now.
-- Flow: discover the categories/actions, get_action_details for the parameter schema, then execute_action. Don't guess action names; use \`include_output_fields\` to limit output.
-- If \`execute_action\` returns an auth error, call \`suggest_app_connection\` so the user can re-connect; never open auth URLs yourself, and carry on without it.
 ${confirm}`
       : `- Before any Strata tool, check the connected list. Connected → use Strata (faster than browser automation, no navigation). Declined → use browser automation, never Strata or a connection card. Neither → call \`suggest_app_connection\` and stop; do not use Strata until the user connects.
 - Flow: discover the categories/actions, get_action_details for the parameter schema, then execute_action. Don't guess action names; use \`include_output_fields\` to limit output.
@@ -261,10 +258,17 @@ Working directory: ${options.workspaceDir}. You can read, write, search, and exe
 // section: nudges
 // -----------------------------------------------------------------------------
 
-function getNudges(): string {
+function getNudges(
+  _exclude: Set<string>,
+  options?: BuildSystemPromptOptions,
+): string {
+  const connect =
+    (options?.accessMode ?? 'full') === 'full'
+      ? ''
+      : `- \`suggest_app_connection\`: when the user's request needs a service that is neither connected nor declined, call this first, before any browser work. Your response must contain ONLY this tool call and no other text, since it renders a card, so any surrounding text confuses the user. (Exception: the user explicitly asks to connect a declined app.)
+`
   return `<nudge_tools>
-- \`suggest_app_connection\`: when the user's request needs a service that is neither connected nor declined, call this first, before any browser work. Your response must contain ONLY this tool call and no other text, since it renders a card, so any surrounding text confuses the user. (Exception: the user explicitly asks to connect a declined app.)
-- \`suggest_schedule\`: after finishing a task that could recur (monitoring prices, digests, reports) and needs no live interaction, or whenever the user asks to schedule/automate/repeat it, call this as your final tool call and infer the details. Write no text after it, since it also renders a card.
+${connect}- \`suggest_schedule\`: after finishing a task that could recur (monitoring prices, digests, reports) and needs no live interaction, or whenever the user asks to schedule/automate/repeat it, call this as your final tool call and infer the details. Write no text after it, since it also renders a card.
 - Call each nudge tool at most once per conversation.
 </nudge_tools>`
 }
