@@ -423,6 +423,10 @@ function sheetReferenceRewriter(
   }
 }
 
+const ISO_DATE = 'yyyy-mm-dd'
+const DATE_FORMULA =
+  /\b(?:TODAY|NOW|DATE|DATEVALUE|EDATE|EOMONTH|WORKDAY|WORKDAY\.INTL|NETWORKDAYS|NETWORKDAYS\.INTL)\s*\(/i
+
 /** A plain number written on a page, but not a code, phone number or amount. */
 function plainExcelNumber(value: string): number | undefined {
   if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return undefined
@@ -433,19 +437,55 @@ function plainExcelNumber(value: string): number | undefined {
   return number
 }
 
-function toExcelValue(
+/** Excel's day count for a strict YYYY-MM-DD calendar date. */
+function isoDateSerial(value: string): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) return undefined
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (year < 1900 || month < 1 || month > 12 || day < 1) return undefined
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return undefined
+  }
+  let serial = Math.round(date.getTime() / 86_400_000) + 25_569
+  // Excel treats 1900 as a leap year, so earlier dates sit one lower.
+  if (serial < 61) serial -= 1
+  return serial
+}
+
+function formulaReturnsDate(formula: string): boolean {
+  const withoutStrings = formula.replace(/"(?:""|[^"])*"/g, '""')
+  return DATE_FORMULA.test(withoutStrings)
+}
+
+function toExcelCell(
   value: CellValue,
   rewriteFormula: (formula: string) => string = (formula) => formula,
   parseNumbers = false,
-): ExcelJS.CellValue {
-  if (typeof value === 'string' && parseNumbers) {
-    return plainExcelNumber(value) ?? value
+): { value: ExcelJS.CellValue; numFmt?: string } {
+  if (typeof value === 'string') {
+    const serial = isoDateSerial(value)
+    if (serial !== undefined) return { value: serial, numFmt: ISO_DATE }
+    if (parseNumbers) {
+      const number = plainExcelNumber(value)
+      if (number !== undefined) return { value: number }
+    }
+    return { value }
   }
-  if (value === null || typeof value !== 'object') return value
+  if (value === null || typeof value !== 'object') return { value }
   const formula = rewriteFormula(value.formula.replace(/^=/, ''))
   return {
-    formula: prefixFutureFunctions(formula),
-  } as ExcelJS.CellFormulaValue
+    value: {
+      formula: prefixFutureFunctions(formula),
+    } as ExcelJS.CellFormulaValue,
+    ...(formulaReturnsDate(formula) && { numFmt: ISO_DATE }),
+  }
 }
 
 /** Builds an .xlsx workbook: bold header row, frozen header, sized columns. */
@@ -480,14 +520,17 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
       })
     }
     for (const row of sheet.rows) {
-      const added = worksheet.addRow(
-        row.map((value) =>
-          toExcelValue(value, rewrite, sheet.parseNumbers ?? false),
-        ),
+      const cells = row.map((value) =>
+        toExcelCell(value, rewrite, sheet.parseNumbers ?? false),
       )
+      const added = worksheet.addRow(cells.map((cell) => cell.value))
       row.forEach((value, column) => {
+        const cell = added.getCell(column + 1)
+        const format = cells[column]?.numFmt
+        if (format) cell.numFmt = format
         if (typeof value === 'string' && value.includes('\n')) {
-          added.getCell(column + 1).alignment = {
+          cell.alignment = {
+            ...cell.alignment,
             vertical: 'top',
             wrapText: true,
           }
