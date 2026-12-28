@@ -4259,7 +4259,10 @@ export class ChatService {
     conversationId: string,
   ): Promise<boolean | undefined> {
     try {
-      return Boolean(await this.getConversationStore().get(conversationId))
+      // Reads one column: a long chat is slow to read and parse whole.
+      const mode =
+        await this.getConversationStore().getAccessMode(conversationId)
+      return mode !== undefined
     } catch {
       return undefined
     }
@@ -4508,7 +4511,6 @@ export class ChatService {
         await abandon(record, hydrated.reason)
         return
       }
-      if (!(await this.interruptedRunStillWaiting(record, existed))) return
       const pages = await this.deps.browser.listPages().catch(() => undefined)
       if (!(await this.interruptedRunStillWaiting(record, existed))) return
       const customMcpServerNames = storedCustomMcpServerNames(record.request)

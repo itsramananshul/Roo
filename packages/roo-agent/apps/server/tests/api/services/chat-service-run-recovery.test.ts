@@ -212,6 +212,7 @@ function createConversationStore(
           }
         : null
     }),
+    getAccessMode: async (id: string) => (stored.has(id) ? null : undefined),
     save: mock(
       async (input: {
         id: string
@@ -679,6 +680,9 @@ describe('ChatService resume after restart', () => {
       abandoned: [],
       discarded: [],
     })
+    // The whole chat is read where its messages are needed, not each time Roo
+    // looks whether it was deleted meanwhile.
+    expect(conversationStore.get.mock.calls.length).toBe(3)
 
     // Continued from the saved history, with the note as the next message.
     expect(agent.messages.map((message) => message.id).slice(0, 2)).toEqual([
