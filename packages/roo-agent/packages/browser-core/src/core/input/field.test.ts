@@ -227,11 +227,24 @@ describe('isPartOfRichTextEditor', () => {
     ).toBe(true)
   })
 
+  it('is true for one cell of a table, also when the others are empty', async () => {
+    for (const row of [
+      '<td data-ref>One</td><td></td>',
+      '<td><p data-ref>One</p></td><td><br></td>',
+      '<td data-ref></td></tr><tr><td></td>',
+    ]) {
+      const html = `<div contenteditable="true"><table><tr>${row}</tr></table></div>`
+      expect([html, await isPart(html)]).toEqual([html, true])
+    }
+  })
+
   it('is false for the editor itself and for all that it holds', async () => {
     for (const html of [
       '<div contenteditable="true" data-ref><p>One</p><p>Two</p></div>',
       '<div contenteditable="true"><p data-ref><br></p></div>',
       '<div contenteditable="true"><p data-ref>Only</p>\n</div>',
+      '<div contenteditable="true"><table><tr><td data-ref>Only</td></tr></table></div>',
+      '<div contenteditable="true"><table data-ref><tr><td>One</td><td></td></tr></table></div>',
       '<div contenteditable="true"><p data-ref>Only</p><input type="hidden" value="x"><textarea style="display:none"></textarea></div>',
       '<div contenteditable="true"><p><span data-slate-placeholder>Write</span><span data-ref>\uFEFF</span></p></div>',
     ]) {
