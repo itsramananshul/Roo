@@ -1073,6 +1073,19 @@ describe('extract tool', () => {
     expect(text).toContain('| North | Q1 | 100 |')
   })
 
+  it('marks a CSV file as UTF-8 also when it has no name', async () => {
+    const result = await executeTool(
+      extract,
+      { page: 1, mode: 'tables', format: 'csv' },
+      { session: fixtureSession() },
+    )
+    const { paths } = result.structuredContent as { paths: string[] }
+    for (const path of paths) {
+      expect(readFileSync(path, 'utf8').startsWith('\uFEFF')).toBe(true)
+    }
+    expect(paths).toHaveLength(2)
+  })
+
   it('saves auto records as JSON objects and XLSX sheets', async () => {
     const json = await executeTool(
       extract,
