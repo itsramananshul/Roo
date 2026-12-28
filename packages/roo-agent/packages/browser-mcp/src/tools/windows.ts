@@ -1,5 +1,8 @@
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
-import type { WindowInfo } from '@roo/browser-core/core/windows'
+import {
+  isPrivateWindow,
+  type WindowInfo,
+} from '@roo/browser-core/core/windows'
 import { z } from 'zod/v4'
 import { waitForPagesClosed, watchPagesBeforeClose } from './close-wait'
 import { defineTool, errorResult, textResult } from './framework'
@@ -30,7 +33,9 @@ export const windows = defineTool({
   handler: async (args, ctx) => {
     switch (args.action) {
       case 'list': {
-        const all = await ctx.session.windows.list()
+        const all = (await ctx.session.windows.list()).filter((window) =>
+          visibleToCaller(ctx, window),
+        )
         return textResult(formatWindowList(all), {
           action: 'list',
           windows: all,
@@ -53,6 +58,14 @@ export const windows = defineTool({
         if (args.windowId === undefined) {
           return errorResult('windows close: windowId is required.')
         }
+        const listed = (await ctx.session.windows.list()).find(
+          (entry) => entry.windowId === args.windowId,
+        )
+        if (listed && !visibleToCaller(ctx, listed)) {
+          return errorResult(
+            `windows close: window ${args.windowId} not found.`,
+          )
+        }
         const pages = (await ctx.session.pages.list().catch(() => [])).filter(
           (page) => page.windowId === args.windowId,
         )
@@ -67,16 +80,13 @@ export const windows = defineTool({
               `windows close: window ${args.windowId} holds page ${foreign.pageId}, which another agent is working in. Close your own pages with tabs action="close" instead.`,
             )
           }
-          const window = (await ctx.session.windows.list()).find(
-            (entry) => entry.windowId === args.windowId,
-          )
           const refusal = refuseClosingUserTabs(
             ctx.session,
             ctx.caller,
             `window ${args.windowId}`,
             pages.map((page) => page.tabId),
             pages,
-            Math.max(0, (window?.tabCount ?? 0) - pages.length),
+            Math.max(0, (listed?.tabCount ?? 0) - pages.length),
           )
           if (refusal) return errorResult(`windows close: ${refusal}`)
         }
@@ -108,6 +118,14 @@ export const windows = defineTool({
         if (args.windowId === undefined) {
           return errorResult('windows activate: windowId is required.')
         }
+        const listed = (await ctx.session.windows.list()).find(
+          (entry) => entry.windowId === args.windowId,
+        )
+        if (listed && !visibleToCaller(ctx, listed)) {
+          return errorResult(
+            `windows activate: window ${args.windowId} not found.`,
+          )
+        }
         await ctx.session.windows.activate(args.windowId)
         return textResult(`activated window ${args.windowId}`, {
           action: 'activate',
@@ -119,6 +137,14 @@ export const windows = defineTool({
     }
   },
 })
+
+/** A private window is visible only to a chat started in it. */
+function visibleToCaller(
+  ctx: { defaultWindowId?: number },
+  window: WindowInfo,
+): boolean {
+  return !isPrivateWindow(window) || window.windowId === ctx.defaultWindowId
+}
 
 function formatWindowList(windows: WindowInfo[]): string {
   if (windows.length === 0) return 'No windows found.'
