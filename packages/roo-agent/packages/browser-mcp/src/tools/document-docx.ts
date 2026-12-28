@@ -406,6 +406,35 @@ export async function buildDocx(
   return new Uint8Array(await Packer.toBuffer(doc))
 }
 
+/** Pictures in Markdown are not embedded; count them to say so in the result. */
+function countMarkdownPictures(markdown: string): number {
+  let count = 0
+  let fence: string | undefined
+  for (const line of markdown.split(/\r\n?|\n/)) {
+    const trimmed = line.trim()
+    const marker = /^(`{3,}|~{3,})/.exec(trimmed)?.[1]
+    if (marker) {
+      if (!fence) {
+        fence = marker[0]
+        continue
+      }
+      if (
+        trimmed.length >= marker.length &&
+        [...trimmed].every((character) => character === fence)
+      ) {
+        fence = undefined
+        continue
+      }
+    }
+    if (fence) continue
+    const text = line.replace(/`[^`]*`/g, '')
+    count +=
+      text.match(/!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/g)
+        ?.length ?? 0
+  }
+  return count
+}
+
 export const document_docx = defineTool({
   name: 'document_docx',
   description:
@@ -441,6 +470,7 @@ export const document_docx = defineTool({
     }
     const written = args.markdown ? parseMarkdownBlocks(args.markdown) : []
     const blockCount = structured.length + written.length
+    const pictures = args.markdown ? countMarkdownPictures(args.markdown) : 0
     const bytes = await buildDocx(
       args.title?.trim() || undefined,
       structured,
@@ -451,13 +481,17 @@ export const document_docx = defineTool({
       extension: 'docx',
       content: bytes,
     })
+    const picturesNote = pictures
+      ? `\n${pictures} picture(s) in the Markdown were not added; this tool makes text-only Word documents.`
+      : ''
     return textResult(
-      `Saved the Word document (${blockCount} blocks, ${bytes.length} bytes) to: ${path}`,
+      `Saved the Word document (${blockCount} blocks, ${bytes.length} bytes) to: ${path}${picturesNote}`,
       {
         filename: path.split(/[\\/]/).pop() ?? path,
         path,
         bytes: bytes.length,
         blocks: blockCount,
+        ...(pictures > 0 && { picturesOmitted: pictures }),
       },
     )
   },
