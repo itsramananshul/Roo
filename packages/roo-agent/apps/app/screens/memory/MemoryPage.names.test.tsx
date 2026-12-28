@@ -77,7 +77,7 @@ it('wraps a long note and its site inside the list instead of under the buttons'
     expect(page).toContain('flex-[1_1_7rem]')
     expect(page).toContain('flex-wrap')
     expect(page).toContain(
-      'my-company-ai-foundry-eastus2.cognitiveservices.azure.com',
+      'my-company-ai-foundry-eastus2.<wbr/>cognitiveservices.<wbr/>azure.<wbr/>com',
     )
   } finally {
     notes = []
