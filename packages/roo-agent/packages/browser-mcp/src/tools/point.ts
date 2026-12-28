@@ -126,7 +126,7 @@ export const point = defineTool({
       pick = acting
       // The picker outlives this call when it hands back "still waiting", so
       // the run's Stop must still take it off the page afterwards.
-      const stop = ctx.stopSignal ?? ctx.signal
+      const stop = ctx.stopSignal
       const onStop = () => abort.abort()
       if (stop?.aborted) onStop()
       else stop?.addEventListener('abort', onStop, { once: true })

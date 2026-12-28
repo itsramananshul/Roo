@@ -70,8 +70,8 @@ export interface ToolContext {
    */
   caller?: TabCaller
   /**
-   * False when nobody is watching this run (a scheduled job), so a hand-off to
-   * the user cannot be answered. Undefined: unknown, assume attended.
+   * False when nobody is watching this run (a scheduled job): a question gets
+   * its answer late or never. Undefined: unknown, assume attended.
    */
   attended?: boolean
   /**
@@ -683,12 +683,8 @@ async function runHandler(
   }
   if (resumed) responseRef.current = resumed.extra
   const response = responseRef.current
-  // Keep the caller's own signal reachable as stopSignal: `signal` is the
-  // child raceHold disposes when the call returns, which is too early for
-  // work the call handed back to the agent (a pending point picker).
-  const stopSignal = ctx.stopSignal ?? ctx.signal
   const run = (signal: AbortSignal) =>
-    def.handler(args, { ...ctx, signal, stopSignal }, response)
+    def.handler(args, { ...ctx, signal }, response)
   try {
     const outcome = await raceHold(
       def,

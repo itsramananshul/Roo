@@ -734,31 +734,36 @@ describe('point tool', () => {
   })
 
   it('cancels the picker when the run stops after the tool handed back', async () => {
-    for (const stopKey of ['signal', 'stopSignal'] as const) {
-      const tab = fakeTab()
-      const stop = new AbortController()
-      const asked = await executeTool(
-        point,
-        { page: 3, action: 'ask', prompt: 'the chart' },
-        { session: tab.session, callBudgetMs: 1, [stopKey]: stop.signal },
-      )
-      expect(asked.structuredContent).toMatchObject({ status: 'waiting' })
-      expect(tab.inspectMode()).toBe('searchForNode')
+    const tab = fakeTab()
+    const call = new AbortController()
+    const stop = new AbortController()
+    const asked = await executeTool(
+      point,
+      { page: 3, action: 'ask', prompt: 'the chart' },
+      {
+        session: tab.session,
+        callBudgetMs: 1,
+        signal: call.signal,
+        stopSignal: stop.signal,
+      },
+    )
+    expect(asked.structuredContent).toMatchObject({ status: 'waiting' })
+    // The end of the call's own request leaves the picker to the user.
+    call.abort()
+    expect(tab.inspectMode()).toBe('searchForNode')
 
-      stop.abort(new Error('stopped by the user'))
-      await tab.until(() => !tab.listening('Overlay.inspectNodeRequested'))
-      expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
-      expect(tab.inspectMode()).toBe('none')
+    stop.abort(new Error('stopped by the user'))
+    await tab.until(() => !tab.listening('Overlay.inspectNodeRequested'))
+    expect(tab.inspectMode()).toBe('none')
 
-      // The next run may ask again on the same page.
-      const again = await executeTool(
-        point,
-        { page: 3, action: 'ask', prompt: 'the other thing' },
-        { session: tab.session, callBudgetMs: 1 },
-      )
-      expect(again.structuredContent).toMatchObject({ status: 'waiting' })
-      cancelPick(tab.session, 3)
-    }
+    // The next run may ask again on the same page.
+    const again = await executeTool(
+      point,
+      { page: 3, action: 'ask', prompt: 'the other thing' },
+      { session: tab.session, callBudgetMs: 1 },
+    )
+    expect(again.structuredContent).toMatchObject({ status: 'waiting' })
+    cancelPick(tab.session, 3)
   })
 
   it('checks back in even when the client has no call budget', async () => {
