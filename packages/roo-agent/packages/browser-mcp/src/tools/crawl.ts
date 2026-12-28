@@ -66,7 +66,14 @@ import {
   writeNamedToolOutputFile,
 } from './output-file'
 import { answerDialogsOnOwnTab } from './page-ui-notes'
-import { buildXlsx, encodeCsv, previewTable, toCsv } from './tabular'
+import {
+  amountColumnsLeftAsText,
+  buildXlsx,
+  encodeCsv,
+  leftAsTextNote,
+  previewTable,
+  toCsv,
+} from './tabular'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -1819,6 +1826,12 @@ async function finish(
   }
   const parts = [lines.join('\n')]
   if (sample.length) {
+    const textColumns = args.formats.includes('xlsx')
+      ? amountColumnsLeftAsText(
+          columns,
+          rows.map((row) => columns.map((column) => row.values[column] ?? '')),
+        )
+      : []
     parts.push(
       wrapUntrusted(
         `Sample (${sample.length} of ${rows.length} rows):\n${previewTable(
@@ -1827,7 +1840,7 @@ async function finish(
             columns.map((column) => row.values[column] ?? ''),
           ),
           SAMPLE_ROWS,
-        )}`,
+        )}${textColumns.length ? `\n\n${leftAsTextNote(textColumns)}` : ''}`,
         host,
       ),
     )
