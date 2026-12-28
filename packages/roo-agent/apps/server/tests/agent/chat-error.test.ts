@@ -119,6 +119,38 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(false)
   })
 
+  it.each([
+    [400, 'Your request was blocked by our moderation system'],
+    [400, 'Request stopped by content moderation'],
+    [400, '{"error":{"code":"moderation_blocked","message":"Not allowed"}}'],
+    [403, 'openai/gpt-5.5 requires moderation on OpenRouter'],
+  ])(
+    'reads a %i moderation refusal as rejected content: %s',
+    (statusCode, message) => {
+      expect(toChatError(apiCallError({ statusCode, message })).code).toBe(
+        'content_filter',
+      )
+    },
+  )
+
+  it.each([
+    [404, 'The model omni-moderation-9 does not exist', 'unknown'],
+    [400, "Unknown parameter: 'moderation'.", 'unknown'],
+    [400, 'text-moderation-latest was rejected: not a chat model', 'unknown'],
+    [
+      403,
+      'Project does not have access to model omni-moderation-latest',
+      'auth_failed',
+    ],
+  ])(
+    'does not take the name of a moderation model for a refusal (%i): %s',
+    (statusCode, message, code) => {
+      expect(toChatError(apiCallError({ statusCode, message })).code).toBe(
+        code as never,
+      )
+    },
+  )
+
   it('classifies a 403 country refusal on its own, not as an auth failure', () => {
     const error = toChatError(
       apiCallError({
