@@ -17,6 +17,7 @@ import {
 } from 'acpx/runtime'
 import { checkAgentStarts } from './agent-start'
 import { sendClaudeSettings } from './claude-settings'
+import { hearIdleUpdates } from './idle-updates'
 import { AcpxLanguageModel } from './language-model'
 import { toRuntimeMcpServers } from './mcp-servers'
 import type {
@@ -401,9 +402,12 @@ export class AcpxProvider {
 
   /** Adds what acpx has no option for, before it creates its first client. */
   private async extendRuntime(): Promise<void> {
-    const { claudeSettings, onAgentStart } = this.settings
+    const { claudeSettings, onAgentStart, onIdleUpdate } = this.settings
     if (claudeSettings) await sendClaudeSettings(this.runtime, claudeSettings)
     if (onAgentStart) await checkAgentStarts(this.runtime, onAgentStart)
+    if (onIdleUpdate && !this.settings.runtime) {
+      await hearIdleUpdates(this.runtime, onIdleUpdate)
+    }
   }
 
   private buildRuntimeOptions(): AcpRuntimeOptions {

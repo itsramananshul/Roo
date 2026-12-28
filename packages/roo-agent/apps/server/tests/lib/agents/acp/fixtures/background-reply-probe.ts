@@ -9,6 +9,8 @@
  * agent has said everything, and prints what each turn and the background
  * replies said as one JSON line. PROBE_THEN: `wait`, `next` (send a second
  * message while the late answer is being written) or `delete` (the chat).
+ * PROBE_LATE replaces how the first turn's late answer is written (see
+ * `late-reply` in fake-acp-agent.ts).
  */
 
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -34,7 +36,7 @@ const runtime = new AcpAgentRuntime({
       agentRegistryOverrides: {
         [settings.agent]: [
           'env',
-          'FAKE_ACP_SCENARIO=late-reply:1300:6,reply',
+          `FAKE_ACP_SCENARIO=late-reply:${process.env.PROBE_LATE ?? '1300:6'},reply`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],

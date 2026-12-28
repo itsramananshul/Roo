@@ -13,7 +13,10 @@ interface ProbeResult {
   replies: AcpBackgroundReply[]
 }
 
-async function probe(then: 'wait' | 'next' | 'delete'): Promise<ProbeResult> {
+async function probe(
+  then: 'wait' | 'next' | 'delete',
+  late?: string,
+): Promise<ProbeResult> {
   const child = Bun.spawn(
     [
       process.execPath,
@@ -22,7 +25,11 @@ async function probe(then: 'wait' | 'next' | 'delete'): Promise<ProbeResult> {
     {
       stdout: 'pipe',
       stderr: 'pipe',
-      env: { ...process.env, PROBE_THEN: then },
+      env: {
+        ...process.env,
+        PROBE_THEN: then,
+        ...(late && { PROBE_LATE: late }),
+      },
     },
   )
   const killer = setTimeout(() => child.kill('SIGKILL'), 45_000)
@@ -63,6 +70,22 @@ describe('an ACP background reply after the turn ends', () => {
     // A piece that came during the second turn is part of that turn.
     expect([...pieces(late), ...pieces(turns[1] ?? '')]).toEqual(
       ALL.slice(0, pieces(late).length + pieces(turns[1] ?? '').length),
+    )
+  }, 60_000)
+
+  // acpx cuts each text in its own record at 8,000 characters.
+  it.concurrent('is whole after a long first reply', async () => {
+    const { replies } = await probe('wait', '1300:2:8500')
+    expect(replies).toHaveLength(1)
+    expect(replies[0]?.text).toBe('turn 1: later 1. turn 1: later 2.')
+  }, 60_000)
+
+  it.concurrent('is whole when it is long itself', async () => {
+    const { replies } = await probe('wait', '1300:2:0:12000')
+    const long = 'x'.repeat(12_000)
+    expect(replies).toHaveLength(1)
+    expect(replies[0]?.text).toBe(
+      `turn 1: later 1. ${long}turn 1: later 2. ${long}`,
     )
   }, 60_000)
 

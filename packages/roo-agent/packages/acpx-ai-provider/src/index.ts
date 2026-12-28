@@ -41,6 +41,7 @@ export type {
   AcpRuntimeUsageBreakdown,
   AcpRuntimeUsageCost,
   AcpxAgentStart,
+  AcpxIdleUpdate,
   AcpxLanguageModelOptions,
   AcpxMcpServerConfig,
   AcpxMcpServerHttp,
