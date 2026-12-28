@@ -5,7 +5,8 @@
  */
 
 import { describe, expect, it, mock } from 'bun:test'
-import { homedir } from 'node:os'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessageChunk } from 'ai'
 import { ChatService } from '../../../src/api/services/chat-service'
@@ -22,6 +23,7 @@ import {
 import type { AcpBackgroundReply } from '../../../src/lib/agents/acp/background-replies'
 import type { AcpAgentDefinition } from '../../../src/lib/agents/agent-types'
 import type { EndedRun } from '../../../src/lib/risky-downloads/risky-downloads'
+import { ensureSandboxWorkspace } from '../../../src/tools/sandbox/workspace'
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
 const OTHER_AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2e'
@@ -637,6 +639,51 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.conversationStore.save).not.toHaveBeenCalled()
     // Nor in the runtime's own session record, which holds the whole chat.
     expect(fixture.calls[0]?.persist).toBe(false)
+  })
+
+  it('removes scratch files of an incognito chat and of a chat deleted from History', async () => {
+    const previous = process.env.ROO_DIR
+    const dir = mkdtempSync(join(tmpdir(), 'roo-sandbox-cleanup-'))
+    process.env.ROO_DIR = dir
+    try {
+      const fixture = deps()
+      const request = (conversationId: string, persist?: boolean) => ({
+        target: { type: 'claude' as const, agentId: AGENT_ID },
+        conversationId,
+        message: 'hello',
+        ...(persist !== undefined && { persist }),
+        isScheduledTask: false,
+        mode: 'agent' as const,
+        origin: 'sidepanel' as const,
+      })
+
+      const incognito = crypto.randomUUID()
+      const incognitoPath = await ensureSandboxWorkspace(incognito)
+      writeFileSync(join(incognitoPath, 'notes.txt'), 'private notes')
+      await fixture.service.processMessage(
+        request(incognito, false),
+        new AbortController().signal,
+      )
+      await fixture.service.deleteSession(incognito)
+      expect(existsSync(incognitoPath)).toBe(false)
+
+      const saved = crypto.randomUUID()
+      const savedPath = await ensureSandboxWorkspace(saved)
+      await fixture.service.processMessage(
+        request(saved),
+        new AbortController().signal,
+      )
+      // A new chat in the panel leaves the saved chat in History and its files.
+      await fixture.service.deleteSession(saved)
+      expect(existsSync(savedPath)).toBe(true)
+      // Deleting it from History removes its scratch folder.
+      await fixture.service.deleteConversation(saved)
+      expect(existsSync(savedPath)).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.ROO_DIR
+      else process.env.ROO_DIR = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('lets the runtime save the session of a chat but not of a scheduled run', async () => {

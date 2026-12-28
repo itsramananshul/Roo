@@ -16,6 +16,7 @@ import fs, {
   open,
   readdir,
   realpath,
+  rm,
   stat,
   writeFile,
 } from 'node:fs/promises'
@@ -65,6 +66,16 @@ export async function ensureSandboxWorkspace(
   if (process.platform === 'darwin') await fs.lchmod(path, SANDBOX_DIR_MODE)
   else await chmod(path, SANDBOX_DIR_MODE)
   return join(await realpath(dirname(path)), basename(path))
+}
+
+/** Removes a conversation's scratch folder, never following a link out of it. */
+export async function removeSandboxWorkspace(
+  conversationId: string,
+): Promise<void> {
+  const path = sandboxWorkspacePath(conversationId)
+  const info = await lstat(path).catch(() => undefined)
+  if (!info) return
+  await rm(path, { recursive: true, force: true })
 }
 
 /** Overrides workspace-only path resolution (full access); see operations.ts. */
