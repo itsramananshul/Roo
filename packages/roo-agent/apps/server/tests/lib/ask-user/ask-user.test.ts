@@ -199,6 +199,16 @@ describe('ask_user tool', () => {
     expect(textOf(result)).toContain('The user answered: the shared one')
   })
 
+  it('passes on both the choice and the note typed next to it', () => {
+    const say = (response: { answer: string; choice?: string }) =>
+      formatAskUserResponse({ kind: 'question', ...response })
+    expect(say({ answer: 'M', choice: 'M' })).toBe('The user chose: M')
+    expect(say({ answer: 'but in blue', choice: 'M' })).toBe(
+      'The user chose: M. Note: but in blue',
+    )
+    expect(say({ answer: 'neither' })).toBe('The user answered: neither')
+  })
+
   it('a denial tells the agent not to proceed', async () => {
     const broker = new AskUserBroker()
     const { session } = fakeSession()
@@ -265,6 +275,19 @@ describe('ask_user tool', () => {
     expect(pending.page?.pageId).toBe(4)
     broker.answer(pending.id, { done: true })
     await running
+  })
+
+  it('lets a scheduled run hand a tab over and wait for the user', async () => {
+    const broker = new AskUserBroker()
+    const { session } = fakeSession()
+    const running = executeTool(
+      toolFor(broker),
+      { question: 'Please solve the captcha', kind: 'takeover' },
+      { session, attended: false },
+    )
+    const [pending] = await waitForPending(broker)
+    broker.answer(pending.id, { done: true })
+    expect(textOf(await running)).not.toContain('nobody')
   })
 
   it('Stop aborts the call and removes the card', async () => {

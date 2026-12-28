@@ -77,10 +77,12 @@ export function formatAskUserResponse(response: AskUserResponse): string {
       if ('declined' in response) {
         return 'The user declined to answer. Do not ask the same thing again; continue without it or stop.'
       }
-      return response.choice !== undefined &&
-        response.answer === response.choice
+      if (response.choice === undefined) {
+        return `The user answered: ${response.answer}`
+      }
+      return response.answer === response.choice
         ? `The user chose: ${response.choice}`
-        : `The user answered: ${response.answer}`
+        : `The user chose: ${response.choice}. Note: ${response.answer}`
     case 'approval':
       return response.approved
         ? `The user approved.${response.note ? ` Note: ${response.note}` : ''}`
@@ -543,7 +545,7 @@ async function awaitAnswer(
         pageId,
         await probePageChallenge(ctx, pageId),
       )
-      const solver = describeSolverState(settled, ctx.attended)
+      const solver = describeSolverState(settled)
       if (solver) text += `\n${solver}`
     }
     text += await snapshotPage(ctx, pageId)

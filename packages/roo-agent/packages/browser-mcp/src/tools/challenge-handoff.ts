@@ -13,10 +13,9 @@ import type { ChallengeDetection, ChallengeProvider } from './challenge'
  *   solving     handed to the user, not answered yet
  *   solved      the user finished and the challenge is gone
  *   unsolved    the user finished but the challenge is still showing
- *   unavailable nobody can solve it (an unattended, scheduled run)
  */
 
-export type SolverState = 'solving' | 'solved' | 'unsolved' | 'unavailable'
+export type SolverState = 'solving' | 'solved' | 'unsolved'
 
 /** What the user is solving on the page: a known check, or another takeover step. */
 export type HandoffProvider = ChallengeProvider | 'takeover'
@@ -359,12 +358,8 @@ export async function handoffBlocksCallAsync(
 /** Line for snapshot/read notes describing the solver state. */
 export function describeSolverState(
   handoff: ChallengeHandoff | undefined,
-  attended: boolean | undefined,
   now = Date.now(),
 ): string | null {
-  if (attended === false && handoff?.state !== 'solved') {
-    return 'Solver state: unavailable. This run is unattended, so nobody can complete the check: stop and report that the site asks for human verification.'
-  }
   if (!handoff) return null
   if (handoff.state === 'solving' && handoff.answered) return null
   const seconds = Math.max(0, Math.round((now - handoff.since) / 1000))
@@ -375,7 +370,5 @@ export function describeSolverState(
       return 'Solver state: unsolved. The user finished but the check is still showing. Do not ask for the same thing again; try another way or report it.'
     case 'solved':
       return 'Solver state: solved.'
-    case 'unavailable':
-      return 'Solver state: unavailable.'
   }
 }
