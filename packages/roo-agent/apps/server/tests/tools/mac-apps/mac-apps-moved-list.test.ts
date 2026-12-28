@@ -126,6 +126,75 @@ describe('elements whose value changes', () => {
       expect(field.value).toBe('two')
     })
 
+  it('keeps the ref of a control whose value changed when it was pressed', async () => {
+    const button = valued('AXButton', 'Muted', [10, 40, 100, 20])
+    button.onPress = () => {
+      button.value = button.value === 'Muted' ? 'Sound on' : 'Muted'
+    }
+    const app = appWith([button])
+    const ref = refOf(await app.tree(), 'Muted')
+    for (const value of ['Sound on', 'Muted', 'Sound on']) {
+      const result = await app.run({ action: 'press', ref })
+      expect(result.text).not.toContain('is stale')
+      expect(button.value).toBe(value)
+    }
+    // The app changed it by itself: look again first.
+    button.value = 'No device'
+    expect((await app.run({ action: 'press', ref })).text).toContain('is stale')
+    expect(app.log).toHaveLength(3)
+  })
+
+  it('refuses the item that took the place of a pressed one', async () => {
+    const button = (value: string, y: number) =>
+      valued('AXButton', value, [10, y, 300, 20])
+    const [apples, pears, plums] = [
+      button('Remove apples', 40),
+      button('Remove pears', 60),
+      button('Remove plums', 80),
+    ]
+    const app = appWith([apples, pears, plums])
+    const window = apples.parent
+    // Like a table that uses its elements again for the items that are left.
+    apples.onPress = () => {
+      apples.value = pears.value
+      pears.value = plums.value
+      window?.children.pop()
+    }
+    const ref = refOf(await app.tree(), 'Remove apples')
+    await app.run({ action: 'press', ref })
+    expect(apples.value).toBe('Remove pears')
+    expect((await app.run({ action: 'press', ref })).text).toContain('is stale')
+    expect(app.log).toHaveLength(1)
+  })
+
+  for (const role of ['AXRow', 'AXCell', 'AXStaticText'])
+    it(`refuses a ${role} that shows something else after it was pressed`, async () => {
+      const row = valued(role, 'Alice: invoice', [10, 40, 300, 20])
+      row.onPress = () => {
+        row.value = 'Bob: old'
+      }
+      const app = appWith([row])
+      const ref = refOf(await app.tree(), 'Alice')
+      await app.run({ action: 'press', ref })
+      expect((await app.run({ action: 'press', ref })).text).toContain(
+        'is stale',
+      )
+      expect(app.log).toHaveLength(1)
+    })
+
+  it('never takes a button for any other once its value is gone', async () => {
+    const button = valued('AXButton', 'Undo', [10, 40, 100, 20])
+    button.onPress = () => {
+      button.value = ''
+    }
+    const app = appWith([button])
+    const ref = refOf(await app.tree(), 'Undo')
+    await app.run({ action: 'press', ref })
+    app.arrive(valued('AXButton', 'Erase', [10, 40, 100, 20]))
+    expect((await app.run({ action: 'press', ref })).text).toContain('is stale')
+    expect(app.log).toHaveLength(1)
+  })
+
   it('keeps the ref of a popup after choosing an option', async () => {
     const popup = valued('AXPopUpButton', 'Red', [10, 40, 100, 20])
     const menu = element('AXMenu', '', [10, 40, 100, 40], [])

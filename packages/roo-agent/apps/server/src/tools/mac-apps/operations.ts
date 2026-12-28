@@ -874,8 +874,9 @@ function noteNewValue(target: RefTarget, value: Record<string, unknown>) {
       ? value.after
       : value.did === 'select-option'
         ? value.option
-        : undefined
-  if (typeof now === 'string') target.label = now
+        : value.label
+  // Without a label the script takes any unnamed element of that role.
+  if (typeof now === 'string' && now) target.label = now
 }
 
 type KeySpec = { code?: number; char?: string; modifiers: string[] }
