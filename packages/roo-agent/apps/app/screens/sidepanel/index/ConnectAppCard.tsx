@@ -166,7 +166,7 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
         <div className="mt-3 flex flex-wrap gap-2">
           <Button
             size="sm"
-            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
             onClick={handleOAuthComplete}
           >
             I've authorized {appName}, continue
@@ -174,7 +174,7 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
             onClick={handleManual}
           >
             Skip, do it manually
@@ -202,7 +202,7 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
         <div className="mt-3 flex flex-wrap gap-2">
           <Button
             size="sm"
-            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
             onClick={handleConnect}
             disabled={connecting}
           >
@@ -211,7 +211,9 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            // The margin leaves the button's own padding out of the sum, so at
+            // 360 px both choices stay on one line.
+            className="-mr-6 h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
             onClick={handleManual}
           >
             Do it manually

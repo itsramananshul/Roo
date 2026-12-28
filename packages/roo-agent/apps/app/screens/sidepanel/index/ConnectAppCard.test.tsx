@@ -49,6 +49,7 @@ function expectWrappingButtons(document: Document) {
     expect(button.classList.contains('whitespace-normal')).toBe(true)
     expect(button.classList.contains('h-auto')).toBe(true)
     expect(button.classList.contains('min-h-8')).toBe(true)
+    expect(button.classList.contains('py-1.5')).toBe(true)
     expect(button.classList.contains('max-w-full')).toBe(true)
   }
   expect(buttons[0]?.parentElement?.classList.contains('flex-wrap')).toBe(true)

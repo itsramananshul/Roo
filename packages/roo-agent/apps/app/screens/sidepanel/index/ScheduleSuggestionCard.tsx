@@ -72,7 +72,7 @@ export const ScheduleSuggestionCard: FC<ScheduleSuggestionCardProps> = ({
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           size="sm"
-          className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+          className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
           onClick={handleSchedule}
         >
           Schedule this task
@@ -80,7 +80,7 @@ export const ScheduleSuggestionCard: FC<ScheduleSuggestionCardProps> = ({
         <Button
           size="sm"
           variant="ghost"
-          className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+          className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
           onClick={handleDismiss}
         >
           Maybe later
