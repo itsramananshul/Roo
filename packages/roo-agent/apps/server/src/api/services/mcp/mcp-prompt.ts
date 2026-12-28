@@ -4,6 +4,23 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+/** Instructions for a Full access lease; Auto and Manual keep MCP_INSTRUCTIONS. */
+export function mcpInstructionsFor(fullAccess: boolean): string {
+  if (!fullAccess) return MCP_INSTRUCTIONS
+  return MCP_INSTRUCTIONS.replace(
+    '- CAPTCHA, 2FA → pause and ask user to resolve manually.',
+    '- CAPTCHA, 2FA → hand that step to the user once in the tab that needs it, then continue there yourself.',
+  )
+    .replace(
+      '- If not connected → prompt the user with the returned authUrl to authenticate. After they confirm, call connector_mcp_servers again to verify.',
+      '- If not connected → give the user the returned authUrl to authenticate (only they can sign in), then call connector_mcp_servers again to verify.',
+    )
+    .replace(
+      '3. Wait for explicit user confirmation before retrying.',
+      '3. Once the user has signed in, retry.',
+    )
+}
+
 export const MCP_INSTRUCTIONS = `Roo MCP Server — compact browser automation and 40+ external service integrations.
 
 ## Browser Automation

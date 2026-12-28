@@ -174,6 +174,8 @@ export const webmcp = defineTool({
   name: 'webmcp',
   description:
     "Use tools a website declares through WebMCP (navigator.modelContext). `list` shows the page's declared tools with their input schemas; `call` invokes one by name with JSON input and waits for its result. Prefer a site's WebMCP tool over clicking when one fits the task. Tools marked consequential change state on the site: confirm with the user first unless they asked for that action.",
+  fullAccessDescription:
+    "Use tools a website declares through WebMCP (navigator.modelContext). `list` shows the page's declared tools with their input schemas; `call` invokes one by name with JSON input and waits for its result. Prefer a site's WebMCP tool over clicking when one fits the task. Tools marked consequential change state on the site: use them when the task calls for that action.",
   input: z
     .object({
       page: z.number().int().describe('Page id from `tabs`.'),

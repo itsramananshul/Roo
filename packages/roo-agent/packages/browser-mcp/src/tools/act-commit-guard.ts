@@ -1302,9 +1302,11 @@ function unnotedRefusal(
     : [
         `act ${kind} was not run: Roo could not write down "${target.label}" on ${target.site} first, and without that note a retry could do it twice.`,
         'Nothing was clicked or sent. Try again in a moment.',
-        user.attended === false
-          ? 'If it keeps failing, stop and report this step as blocked: nobody is watching this run to ask, and repeat: true does not help.'
-          : 'If it keeps failing, tell the user with the ask_user tool that Roo cannot save files in its data folder (the disk may be full) and ask whether to do this step anyway. Only if they say yes, call act again with repeat: true.',
+        user.fullAccess
+          ? 'If it keeps failing, go on without this step and say clearly at the end what could not be done.'
+          : user.attended === false
+            ? 'If it keeps failing, stop and report this step as blocked: nobody is watching this run to ask, and repeat: true does not help.'
+            : 'If it keeps failing, tell the user with the ask_user tool that Roo cannot save files in its data folder (the disk may be full) and ask whether to do this step anyway. Only if they say yes, call act again with repeat: true.',
       ]
   return {
     ...errorResult(text.join(' ')),

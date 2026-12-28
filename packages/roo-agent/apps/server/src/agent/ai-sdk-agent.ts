@@ -403,7 +403,11 @@ export class AiSdkAgent {
         // Overrides the /mcp compute tools: this set knows the access mode.
         ...buildComputeToolSet(config.resolvedConfig),
         ...buildNudgeToolSet(),
-        ...buildGoalToolSet(config.resolvedConfig.conversationId, goalStep),
+        ...buildGoalToolSet(
+          config.resolvedConfig.conversationId,
+          goalStep,
+          config.resolvedConfig.accessMode,
+        ),
         // Models trained on computer use get their provider's tool in place
         // of the generic `computer`; it still runs through /mcp.
         ...buildComputerUseToolSet({

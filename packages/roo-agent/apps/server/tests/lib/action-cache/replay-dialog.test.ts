@@ -109,6 +109,9 @@ describe('a replay step that opens a dialog', () => {
     })
     expect(result.text).not.toContain('resumeFrom=3')
     expect(result.text).toContain('last step')
+    const full = await list.replay({}, { fullAccess: true })
+    expect(full.text).not.toMatch(/ask the user/i)
+    expect(full.text).toContain('value this request gives')
   })
 
   it('does not advise resuming past the last step of a recipe', async () => {

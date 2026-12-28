@@ -5,6 +5,7 @@ import {
   ACTION_NOT_NOTED_CODE,
   ACTION_NOTES_LOST_CODE,
   REPEAT_COMMIT_CODE,
+  runLedgered,
 } from './act-commit-guard'
 import { type ActionLedger, MemoryActionLedger } from './action-ledger'
 import { createFakeBrowser } from './fake-browser.test-support'
@@ -470,6 +471,24 @@ describe('act with an action ledger', () => {
       expect(plain.isError).toBeFalsy()
       expect(textOf(plain)).not.toContain('note')
     }
+  })
+
+  it('tells a Full access agent to go on without the step when its note cannot be written', async () => {
+    const broken = new MemoryActionLedger()
+    broken.start = async () => {
+      throw new Error('disk gone')
+    }
+    const outcome = await runLedgered(
+      broken,
+      'c1',
+      { key: 'k', label: 'Send', site: MAIL },
+      { kind: 'click', fullAccess: true, attended: true },
+      async () => ({ value: 'ok', ran: true }),
+    )
+    if (!('refused' in outcome)) throw new Error('expected a refusal')
+    const text = textOf(outcome.refused)
+    expect(text).toContain('go on without this step')
+    expect(text).not.toMatch(/ask_user|ask the user/i)
   })
 
   it('says that the note is missing when the action then failed', async () => {

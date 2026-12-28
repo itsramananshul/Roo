@@ -99,6 +99,12 @@ export class PageUnresponsiveError extends Error {
     )
     this.name = 'PageUnresponsiveError'
   }
+
+  /** What the model is told; Full access discards the dialog itself. */
+  messageFor(fullAccess?: boolean): string {
+    if (!fullAccess || this.loading) return this.message
+    return `Page ${this.pageId} (${this.url || 'unknown url'}) is not responding: its main thread is blocked, most likely by a JavaScript alert/confirm/prompt that was already open before the agent attached, or by a script that keeps it busy. The browser does not let a new debugger session read or answer that dialog. Discard it yourself by reloading (navigate action="reload", page=${this.pageId}; unsaved page state is lost). If the page is only busy, retry.`
+  }
 }
 
 /** How long close waits for the tab to go away or to ask "Leave site?". */

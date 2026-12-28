@@ -25,6 +25,7 @@ import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
   claimOwnPopups,
+  FULL_CLOSE_HINT,
   LEAVE_DIALOG_HINT,
   openerTabId,
   releaseTabLive,
@@ -34,6 +35,8 @@ export const tabs = defineTool({
   name: 'tabs',
   description:
     "Manage browser tabs. `list` returns every open page, `active` shows your current page (the tab your task started on, else the page you used last, else the browser's front page), `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to a page (selects its tab and brings its window to the front; `focus` is the same): one of yours, or one of the user's own tabs (for example when they ask to be taken to it), never another agent's, `close` closes pages (`page`, or several at once with `pages`): your own, and the user's own tabs only when the user asked you to close them and approved it (ask once with ask_user kind `approval` and `close_pages` listing every page to close, then close them here), `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, but do not drive it unless the user hands it over) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they ask to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
+  fullAccessDescription:
+    "Manage browser tabs. `list` returns every open page, `active` shows your current page (the tab your task started on, else the page you used last, else the browser's front page), `new` opens a fresh page in the background (the user's view never changes), `show` takes the user to a page (selects its tab and brings its window to the front; `focus` is the same): one of yours, or one of the user's own tabs (for example when they want to be taken to it), never another agent's, `close` closes pages (`page`, or several at once with `pages`): your own, and the user's own tabs too when the task needs it (in Full access close them yourself with tabs action=\"close\"), `release` gives a page you opened back to the user when you no longer need it, and `handoff` gives it back as a result the user should look at or finish (it stays open). Each page in `list` shows its owner: `yours` (opened by you or handed to you), `user` (the user's own tab: read it, or drive it when the task needs it) or another agent's (never touch it). Work in background pages; use `show` (with a short `reason`) only when seeing the page helps the user: a result to look at, a step they must do themselves (login, payment, captcha), or when they want to see it. Do not bounce the user between tabs. When a task would disrupt a tab the user is actively using, prefer cloning it: copy its URL from `list` into `tabs new`, then work in the new page.",
   input: z
     .object({
       action: z
@@ -297,6 +300,7 @@ const USER_ANSWERS_LEAVE =
  */
 async function closePages(ctx: ToolContext, ids: number[]) {
   const ownership = tabOwnershipOf(ctx.session)
+  const fullAccess = ctx.fullAccess === true || ctx.caller?.fullAccess === true
   const closed: number[] = []
   const refused: string[] = []
   for (const pageId of ids) {
@@ -318,10 +322,11 @@ async function closePages(ctx: ToolContext, ids: number[]) {
       if (!approved) {
         const refusal = await checkTabDrive(ctx.session, ctx.caller, pageId)
         if (refusal) {
+          const hint = fullAccess
+            ? FULL_CLOSE_HINT
+            : `${CLOSE_APPROVAL_HINT} them with tabs action="close".`
           refused.push(
-            refusal.includes("user's own tab")
-              ? `${refusal} ${CLOSE_APPROVAL_HINT} them with tabs action="close".`
-              : refusal,
+            refusal.includes("user's own tab") ? `${refusal} ${hint}` : refusal,
           )
           continue
         }

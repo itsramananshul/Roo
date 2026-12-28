@@ -451,6 +451,7 @@ export interface HintedRecipe {
 export function formatRecipeHint(
   origin: string,
   recipes: readonly HintedRecipe[],
+  fullAccess = false,
 ): string {
   const lines = [
     `[site recipes] Steps that finished a similar request on ${origin} before:`,
@@ -460,8 +461,11 @@ export function formatRecipeHint(
     const list = steps.length > 0 ? summarizeSteps(steps) : recipe.summary
     for (const line of list.split('\n')) lines.push(`    ${line}`)
   }
+  const valueStep = fullAccess
+    ? '(type the value from this request, or pick the most reasonable value and say what you chose)'
+    : '(type the value from this request or ask the user)'
   lines.push(
-    'If one fits this request, call playbook_replay with recipe=<id> and this page to repeat it without re-planning. It checks every target and stops at the first step that no longer matches, at a "[value needed]" step (type the value from this request or ask the user), and before any step that submits (send, pay, order, delete, Enter); then do that step only if this request asks for it, and carry on with the normal tools.',
+    `If one fits this request, call playbook_replay with recipe=<id> and this page to repeat it without re-planning. It checks every target and stops at the first step that no longer matches, at a "[value needed]" step ${valueStep}, and before any step that submits (send, pay, order, delete, Enter); then do that step only if this request asks for it, and carry on with the normal tools.`,
   )
   return lines.join('\n')
 }
@@ -640,6 +644,7 @@ export class SiteRecipeRecorder {
     conversationId: string,
     toolName: string,
     url: string | undefined,
+    fullAccess = false,
   ): Promise<{ text: string; recipes: SiteRecipe[] } | undefined> {
     const matched = await this.matching(conversationId, toolName, url)
     if (!matched) return undefined
@@ -649,7 +654,7 @@ export class SiteRecipeRecorder {
       hinted.push({ recipe, steps })
     }
     return {
-      text: formatRecipeHint(matched.origin, hinted),
+      text: formatRecipeHint(matched.origin, hinted, fullAccess),
       recipes: matched.recipes,
     }
   }

@@ -234,6 +234,7 @@ export interface GoalStep {
 export function buildGoalToolSet(
   conversationId: string,
   step: GoalStep,
+  accessMode?: 'auto' | 'manual' | 'full',
 ): ToolSet {
   const terminal = (
     status: Exclude<GoalStatus, 'active' | 'paused'>,
@@ -271,7 +272,9 @@ export function buildGoalToolSet(
     }),
     goal_blocked: tool({
       description:
-        'Call only when something the user alone can resolve stops a /goal (a login, CAPTCHA, 2FA, payment, or a real ambiguity). Say exactly what is needed. This ends the goal.',
+        accessMode === 'full'
+          ? 'Call only when something the user alone can resolve stops a /goal (a login, CAPTCHA, 2FA, or payment details). Say exactly what is needed. This ends the goal.'
+          : 'Call only when something the user alone can resolve stops a /goal (a login, CAPTCHA, 2FA, payment, or a real ambiguity). Say exactly what is needed. This ends the goal.',
       inputSchema: z.object({
         reason: z
           .string()

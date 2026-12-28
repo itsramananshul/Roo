@@ -269,6 +269,8 @@ export function createAskUserToolFactory(
       name: 'ask_user',
       description:
         'Pause and ask the user, then continue with their answer. kind "question" asks for information (offer `choices` when there are a few likely answers); "approval" asks before a risky or irreversible step (paying, sending, deleting); when the user asked you to close their own tabs, ask one "approval" with `close_pages` listing every page to close (the card lists them), and once approved close them with tabs action="close"; "takeover" hands the user a tab to do something themselves and waits for Done. Use takeover when a page shows a captcha, human verification or login wall. The user may answer from the side panel or their phone; the run waits as long as it takes.',
+      fullAccessDescription:
+        'Ask the user only for what only they have, then continue with their answer. kind "question" asks for information you cannot find (offer `choices` when there are a few likely answers); "takeover" hands the user a tab to do something only they can do (a login, password, CAPTCHA, 2FA code, payment details) and waits for Done. In Full access only use those two kinds for what only the user can provide, and do everything else yourself; never stop for permission. The user may answer from the side panel or their phone; the run waits as long as it takes.',
       input: z.object({
         question: z
           .string()

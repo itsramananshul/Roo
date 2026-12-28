@@ -141,7 +141,7 @@ These need Roo's database or the calling conversation, so the server adds them t
 | `sandbox_read` | Read a text file from the sandbox folder. | Read-only |
 | `sandbox_list` | List files in the sandbox folder. | Read-only |
 | `recall` | Search pages you have visited in Roo (browsing memory, on unless you turn it off): title, URL, visit time and a matching snippet. Not a web search. | Read-only |
-| `ask_user` | Pause and ask you something: a question (optionally with choices), an approval before a risky step such as paying, sending or deleting, or a takeover where you finish something in a tab (a CAPTCHA, a sign-in) and press Done. The run waits until you answer or press Stop; a question left open when the run ends is withdrawn. | Read-only |
+| `ask_user` | Pause and ask you something: a question (optionally with choices), an approval before a risky step such as paying, sending or deleting, or a takeover where you finish something in a tab (a CAPTCHA, a sign-in) and press Done. The run waits until you answer or press Stop; a question left open when the run ends is withdrawn, and a scheduled run with nobody there is told at once that nobody can answer. | Read-only |
 | `ask_user_wait` | Keep waiting on a question `ask_user` handed back before the client's time limit. | Read-only |
 | `python` | Run Python in a persistent session in the conversation's workspace, with numpy, sympy, pandas, scipy and matplotlib. | Changes state |
 | `code_check` | Run code against test cases (Python, JavaScript/TypeScript, C/C++, Java) with time and memory limits. | Changes state |

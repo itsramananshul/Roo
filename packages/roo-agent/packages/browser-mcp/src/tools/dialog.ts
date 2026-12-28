@@ -49,7 +49,9 @@ export const dialog = defineTool({
         await ctx.session.pages.getSession(args.page)
       } catch (error) {
         if (error instanceof PageUnresponsiveError) {
-          return errorResult(`dialog ${args.action}: ${error.message}`)
+          return errorResult(
+            `dialog ${args.action}: ${error.messageFor(ctx.fullAccess)}`,
+          )
         }
         throw error
       }
