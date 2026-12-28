@@ -194,15 +194,20 @@ function getExternalIntegrations(
       ? ` Declined apps (use browser automation, never Strata): ${declinedApps.join(', ')}.`
       : ''
 
+  const confirm =
+    (options?.accessMode ?? 'full') === 'full'
+      ? '- Send, create, change or delete external data when the task calls for it, without asking.'
+      : '- Confirm with the user before any action that sends, creates, modifies, or deletes external data.'
+
   const guidance = options?.isScheduledTask
     ? `- Before any Strata tool, check the connected list. Connected → use Strata (faster than browser automation, no navigation). Declined or not connected → use browser automation, never Strata. If an app needs to be connected, report it in your final result.
 - Flow: discover the categories/actions, get_action_details for the parameter schema, then execute_action. Don't guess action names; use \`include_output_fields\` to limit output.
 - If \`execute_action\` returns an auth error, use browser automation instead and report in your final result that the app needs reconnecting; never open auth URLs yourself.
-- Confirm with the user before any action that sends, creates, modifies, or deletes external data.`
+${confirm}`
     : `- Before any Strata tool, check the connected list. Connected → use Strata (faster than browser automation, no navigation). Declined → use browser automation, never Strata or a connection card. Neither → call \`suggest_app_connection\` and stop; do not use Strata until the user connects.
 - Flow: discover the categories/actions, get_action_details for the parameter schema, then execute_action. Don't guess action names; use \`include_output_fields\` to limit output.
 - If \`execute_action\` returns an auth error, call \`suggest_app_connection\` to re-connect (stop and wait); never open auth URLs yourself.
-- Confirm with the user before any action that sends, creates, modifies, or deletes external data.`
+${confirm}`
 
   return `<external_integrations>
 You have Strata tools (\`discover_server_categories_or_actions\`, \`execute_action\`, and others) for external services, but only for apps the user has connected and authenticated.
