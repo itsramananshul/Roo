@@ -122,8 +122,10 @@ export const ROW_LIB = `
   // How well a selector says which row it is, whatever else moves: 'id' for an
   // id (of the element or inside its row) or an address that names one thing,
   // 'attribute' for another address or attribute, '' for a place. A number may
-  // just count the rows.
-  function rowPinned(css,row,doc){
+  // just count the rows. An id inside a shadow root names one thing only when
+  // every host around it has an id of its own: cards that repeat have the same
+  // ids inside, and only the place of the host tells them apart.
+  function rowPinned(css,row,el){
     if(!css)return '';
     if(css.indexOf('[')>0){
       if(/^a\\[href="(?!#|javascript:)/i.test(css))return rowNamed(css.slice(8,-2))?'id':'attribute';
@@ -131,7 +133,14 @@ export const ROW_LIB = `
     }
     var id=/^#[^ ]+/.exec(css);
     if(!id||/\\d/.test(id[0]))return '';
-    try{var at=doc.querySelector(id[0]);return at&&row.contains(at)?'id':''}catch(e){return ''}
+    try{
+      var root=el.getRootNode?el.getRootNode():null;
+      if(!root||!root.querySelector)root=el.ownerDocument||document;
+      for(var host=root.host;host;host=host.getRootNode().host){
+        if(!/^[a-z_-]+$/i.test(host.id)||host.getRootNode().querySelectorAll('#'+host.id).length!==1)return '';
+      }
+      var at=root.querySelector(id[0]);return at&&row.contains(at)?'id':'';
+    }catch(e){return ''}
   }
   // The outermost block around el that says exactly the wanted text.
   function rowSaying(el,wanted,seen){
@@ -166,7 +175,7 @@ export const LIVE_ROW_FN = `function(css,wanted){
   return {same:!!wanted&&!!rowSaying(this,wanted,seen),
     text:row?rowSays(row,seen):undefined,
     blank:seen.blank||undefined,
-    pinned:row&&fits?rowPinned(css,row,this.ownerDocument||document)||undefined:undefined};
+    pinned:row&&fits?rowPinned(css,row,this)||undefined:undefined};
 }`
 
 /**

@@ -112,6 +112,57 @@ const old = ({ row: _row, ...locator }: LocatorBundle) => click(locator)
 const THEN = ['Alice', 'Bob', 'Newsletter', 'Dora']
 const LATER = ['Zed', 'Alice', 'Bob', 'Newsletter']
 
+/** Runs the in-page code on buttons that are inside the shadow roots of hosts. */
+function shadowPage(hosts: string[], inside: string[]) {
+  const { document, window } = parseHTML(
+    `<!doctype html><html><body><main>${hosts.join('')}</main></body></html>`,
+  )
+  const run = (code: string) =>
+    new Function('document', 'window', `return (${code})`)(document, window)
+  const buttons = [...document.querySelectorAll('main > *')].map((host, i) => {
+    const root = host.attachShadow({ mode: 'open' })
+    root.innerHTML = inside[i] ?? ''
+    return root.querySelector('button') as Element
+  })
+  return {
+    record: (n: number) => run(LOCATOR_FN).call(buttons[n], 120),
+    live: (n: number, css: string, row?: string): LiveRow =>
+      run(LIVE_ROW_FN).call(buttons[n], css, row ?? ''),
+  }
+}
+
+describe('an id inside a shadow root', () => {
+  const item = (name: string, id = 'remove') =>
+    `<ul><li><span>${name}</span><button id="${id}">Delete</button></li></ul>`
+
+  it('says which element it is when the host has an id too', () => {
+    const host = ['<my-app id="app"></my-app>']
+    const recorded = shadowPage(host, [item('3 files')]).record(0)
+    expect(recorded.css).toBe('#remove')
+    expect(recorded.row).toBeUndefined()
+    const now = shadowPage(host, [item('4 files')]).live(0, recorded.css)
+    expect(now.pinned).toBe('id')
+  })
+
+  it('does not when the host goes by its place: the card there can be another', () => {
+    for (const hosts of [
+      ['<my-card></my-card>', '<my-card></my-card>'],
+      ['<my-card id="card-1"></my-card>', '<my-card id="card-2"></my-card>'],
+      ['<my-card id="card"></my-card>', '<my-card id="card"></my-card>'],
+    ]) {
+      const recorded = shadowPage(hosts, [item('Bob'), item('Newsletter')])
+      const step = recorded.record(1)
+      expect(step.row).toBe('Newsletter Delete')
+      const now = shadowPage(hosts, [item('Zed'), item('Bob')])
+      expect(now.live(1, step.css, step.row)).toMatchObject({
+        same: false,
+        text: 'Bob Delete',
+      })
+      expect(now.live(1, step.css, step.row).pinned).toBeUndefined()
+    }
+  })
+})
+
 describe('a step recorded in a row', () => {
   for (const [kind, html, nth] of [
     ['list', list, 2],
