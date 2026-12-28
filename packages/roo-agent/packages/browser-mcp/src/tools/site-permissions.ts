@@ -92,7 +92,8 @@ export async function clearSitePermissions(
 ): Promise<void> {
   const connection = (session as { protocol?: ProtocolApi }).protocol
   const overrides = connection && overridesByConnection.get(connection)
-  if (!connection || !overrides?.list.some((o) => o.caller === callerId)) return
+  if (!connection || !overrides) return
+  // In turn: a `set` still on its way when the user pressed Stop comes first.
   await inTurn(session, overrides, async () => {
     const kept = overrides.list.filter((o) => o.caller !== callerId)
     if (kept.length === overrides.list.length) return
