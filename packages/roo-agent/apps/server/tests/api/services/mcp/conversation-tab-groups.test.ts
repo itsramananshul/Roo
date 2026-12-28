@@ -40,6 +40,19 @@ describe('ConversationTabGroups', () => {
     ).toHaveLength(2)
     expect(fixture.groups[0]?.groupId).toBe('group-2')
   })
+
+  it('groups the tabs of a chat started in a private window', async () => {
+    const fixture = browserFixture()
+    for (const entry of fixture.pages) entry.isPrivate = true
+    const groups = new ConversationTabGroups(fixture.session)
+    const run = activeRun('conversation-3')
+
+    groups.addCreatedPages(run, [2])
+    groups.addCreatedPages(run, [3])
+    await eventually(() =>
+      expect(fixture.groups[0]?.tabIds).toEqual([102, 103]),
+    )
+  })
 })
 
 function activeRun(conversationId: string): ActiveConversationRun {
@@ -120,7 +133,7 @@ function browserFixture() {
       }
     },
   } as unknown as BrowserSession
-  return { calls, groups, session }
+  return { calls, groups, pages, session }
 }
 
 function page(pageId: number, tabId: number) {
@@ -135,6 +148,7 @@ function page(pageId: number, tabId: number) {
     loadProgress: 1,
     isPinned: false,
     windowId: 7,
+    isPrivate: false,
   }
 }
 

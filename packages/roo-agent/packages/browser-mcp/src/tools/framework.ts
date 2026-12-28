@@ -748,7 +748,9 @@ export async function executeTool(
   const args = parsed.data as Record<string, unknown>
   const { session, caller } = ctx
   const hidden =
-    args.page !== undefined || args.pages !== undefined
+    args.page !== undefined ||
+    args.pages !== undefined ||
+    args.close_pages !== undefined
       ? await hiddenPageNamed(ctx, args)
       : undefined
   if (hidden !== undefined) {

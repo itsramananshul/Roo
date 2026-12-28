@@ -233,4 +233,46 @@ describe('private tabs and windows', () => {
       expect(visibleToCaller(ctx, moved)).toBe(true)
     }
   })
+
+  it('refuses to change a group in a private window by its id', async () => {
+    const session = browserSession()
+    session.pages.resolveTabIds = async () => new Map([[22, 2]])
+    for (const caller of [undefined, outside]) {
+      for (const args of [
+        { action: 'update', color: 'red' },
+        { action: 'close' },
+        { action: 'create', pages: [1] },
+      ]) {
+        const result = await executeTool(
+          tab_groups,
+          { ...args, groupId: 'g2' },
+          { session, ...(caller && { caller }) },
+        )
+        expect(result.isError).toBe(true)
+        expect(text(result)).toContain('unknown group g2')
+        expect(text(result)).not.toContain('Secret')
+      }
+    }
+    // Its own window's chat, and the server for a group there, may.
+    const own = await executeTool(
+      tab_groups,
+      { action: 'list' },
+      { session, defaultWindowId: 2 },
+    )
+    expect(text(own)).toContain('Secret')
+  })
+
+  it('treats a private tab in a list of tabs to close as unknown', async () => {
+    const ask = defineTool({
+      name: 'ask_user',
+      description: 'test',
+      input: z.object({ close_pages: z.array(z.number()).optional() }),
+      handler: async () => textResult('asked'),
+    })
+    const session = browserSession()
+    const refused = await executeTool(ask, { close_pages: [1, 2] }, { session })
+    expect(text(refused)).toContain('unknown page 2')
+    const asked = await executeTool(ask, { close_pages: [1] }, { session })
+    expect(text(asked)).toBe('asked')
+  })
 })

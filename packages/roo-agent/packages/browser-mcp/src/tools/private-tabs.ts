@@ -87,7 +87,7 @@ export async function hiddenPageNamed(
     | Partial<BrowserSession['pages']>
     | undefined
   if (!pages?.getInfo) return undefined
-  const named = [args.page, ...(Array.isArray(args.pages) ? args.pages : [])]
+  const named = [args.page, args.pages, args.close_pages].flat()
   const ids = named.filter((id): id is number => typeof id === 'number')
   if (ids.some((id) => !pages.getInfo?.(id))) {
     await pages.list?.().catch(() => [])

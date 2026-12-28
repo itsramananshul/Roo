@@ -43,7 +43,8 @@ async function refuseTabs(
   args: { action: string; pages?: number[]; groupId?: string },
   ctx: ToolContext,
 ): Promise<ToolResult | undefined> {
-  if (!ctx.caller || args.action === 'list') return undefined
+  if (args.action === 'list') return undefined
+  if (!ctx.caller) return await refuseHiddenGroup(args, ctx)
   if (args.pages?.length) {
     await ctx.session.pages.list()
     const foreign = args.pages.find((pageId) =>
@@ -59,6 +60,8 @@ async function refuseTabs(
   const { groups } = (await ctx.session.cdp('Browser.getTabGroups')) as {
     groups: TabGroup[]
   }
+  const hidden = await refuseHiddenGroup(args, ctx, groups)
+  if (hidden) return hidden
   const group = groups.find((g) => g.groupId === args.groupId)
   const foreignTab = group?.tabIds.find((tabId) =>
     tabHeldByOther(ctx.session, ctx.caller, tabId),
@@ -79,13 +82,33 @@ async function refuseTabs(
   return refusal ? errorResult(`tab_groups close: ${refusal}`) : undefined
 }
 
+/** A group in a private window hidden from the caller counts as unknown. */
+async function refuseHiddenGroup(
+  args: { action: string; groupId?: string },
+  ctx: ToolContext,
+  groups?: TabGroup[],
+): Promise<ToolResult | undefined> {
+  if (!args.groupId) return undefined
+  const pages = await ctx.session.pages.list()
+  if (pages.every((page) => visibleToCaller(ctx, page))) return undefined
+  const known =
+    groups ??
+    ((await ctx.session.cdp('Browser.getTabGroups')) as { groups: TabGroup[] })
+      .groups
+  const named = known.filter((group) => group.groupId === args.groupId)
+  return (await withoutHiddenGroups(ctx, named)).length < named.length
+    ? errorResult(
+        `tab_groups ${args.action}: unknown group ${args.groupId}. Use action="list" to see the groups.`,
+      )
+    : undefined
+}
+
 /** Groups in a private window the caller must not know of are left out. */
 async function withoutHiddenGroups(
   ctx: ToolContext,
   groups: TabGroup[],
 ): Promise<TabGroup[]> {
-  // The server looks after its own groups without naming a caller.
-  if (!ctx.caller || groups.length === 0) return groups
+  if (groups.length === 0) return groups
   const hidden = new Set(
     (await ctx.session.pages.list())
       .filter((page) => !visibleToCaller(ctx, page))
