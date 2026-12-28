@@ -61,11 +61,19 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   return (
     <header
       className={cn(
-        'relative flex flex-wrap items-center justify-between gap-y-1.5 px-3 py-2.5',
+        'group/header relative flex flex-wrap items-center justify-between gap-y-1.5 px-3 py-2.5',
         className,
       )}
     >
-      <div className="flex min-w-[6.5rem] flex-1 items-center gap-1.5">
+      {/* Room for a readable name, or for two with an agent and its model.
+          The buttons wrap to the next line when that room is not left. */}
+      <div
+        className={cn(
+          'flex min-w-[6.5rem] flex-1 items-center gap-1.5 max-[280px]:group-has-[[data-update-badge]]/header:pr-1.5',
+          acpModel &&
+            'min-w-[min(100%,11.75rem)] group-has-[[data-update-badge]]/header:min-w-[min(100%,18rem)] group-has-[[data-update-badge]]/header:pr-1.5 max-[280px]:[&>button>svg:last-child]:hidden max-[280px]:[&>button]:px-2',
+        )}
+      >
         {/* Provider Selector */}
         <ChatProviderSelector
           providers={providers}
@@ -101,8 +109,8 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
         )}
       </div>
 
-      <div className="ml-auto flex flex-wrap items-center gap-1.5">
-        <UpdateAvailableBadge />
+      <UpdateAvailableBadge />
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 [a+&]:pl-2.5 max-[280px]:[a+&]:pl-1.5">
         {!isHistoryPage && (
           <button
             type="button"
