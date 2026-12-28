@@ -514,6 +514,30 @@ describe('DbConversationStore fork', () => {
     expect(await ids('thanks')).toEqual([])
   })
 
+  test('history search finds every typed word in any order and in any user message', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('u1', 'Lisbon hotels'),
+        assistant('a1', 'Try the Alfama'),
+        user('u2', 'only with a pool'),
+        assistant('a2', 'Here are three'),
+        user('u3', 'thanks'),
+      ],
+      targetType: 'browseros',
+    })
+    const found = async (query: string) =>
+      (await store.searchHistory(query)).length === 1
+
+    expect(await found('hotels lisbon')).toBe(true)
+    expect(await found('pool  LISBON')).toBe(true)
+    expect(await found('thanks hotels')).toBe(true)
+    // One word that is missing, or only in a reply, is one too many.
+    expect(await found('hotels madrid')).toBe(false)
+    expect(await found('hotels alfama')).toBe(false)
+  })
+
   test('history search still finds a damaged chat by the title it is listed under', async () => {
     const { store, db } = createStoreWithDb(tempDirs)
     await store.save({
@@ -528,16 +552,19 @@ describe('DbConversationStore fork', () => {
     ).toEqual([SOURCE_ID])
   })
 
-  test('history search finds a title by a half-typed Korean syllable', async () => {
+  test('history search finds a half-typed Korean syllable in the title and other messages', async () => {
     const store = createStore(tempDirs)
     await store.save({
       id: SOURCE_ID,
-      messages: [user('u1', '한국 여행')],
+      messages: [user('u1', '한국 여행'), user('u2', '부산 맛집')],
       targetType: 'browseros',
     })
-    expect((await store.searchHistory('하')).map((item) => item.id)).toEqual([
-      SOURCE_ID,
-    ])
+    for (const query of ['마', '하', '한구']) {
+      expect((await store.searchHistory(query)).map((item) => item.id)).toEqual(
+        [SOURCE_ID],
+      )
+    }
+    expect(await store.searchHistory('한규')).toEqual([])
   })
 })
 

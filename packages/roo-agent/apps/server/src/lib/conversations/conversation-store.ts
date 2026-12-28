@@ -475,8 +475,10 @@ export class DbConversationStore implements ConversationStore {
 
   async searchHistory(query: string): Promise<ConversationSummary[]> {
     if (!query.trim()) return this.list()
-    const terms = tokenizeSearchQuery(query)
-    const mayMatch = terms.length > 0 ? searchPrefilter(terms) : null
+    // One pattern per word: a chat that lacks any of them need not be read.
+    const wordFilters = tokenizeSearchQuery(query).map((term) =>
+      searchPrefilter([term]),
+    )
     const matches: ConversationSummary[] = []
     let cursor = 0
     while (true) {
@@ -509,7 +511,7 @@ export class DbConversationStore implements ConversationStore {
           matches.push(toSummary(row))
           continue
         }
-        if (mayMatch && !mayMatch.test(text)) continue
+        if (!wordFilters.every((filter) => filter.test(text))) continue
         try {
           const { messages } = parseStoredMessages(text)
           if (messages.length === 0) continue

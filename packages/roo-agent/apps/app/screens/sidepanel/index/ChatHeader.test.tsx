@@ -4,10 +4,11 @@ import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 
+let pathname = '/'
 mock.module('react-router', () => ({
-  Link: ({ children, ...props }: { children?: ReactNode }) =>
-    createElement('a', props, children),
-  useLocation: () => ({ pathname: '/' }),
+  Link: ({ children, to, ...props }: { children?: ReactNode; to: string }) =>
+    createElement('a', { href: to, ...props }, children),
+  useLocation: () => ({ pathname }),
   useNavigate: () => () => {},
 }))
 mock.module('@/components/chat/ChatProviderSelector', () => ({
@@ -37,7 +38,8 @@ const provider: Provider = {
   kind: 'llm',
 }
 
-function render(props: Partial<ChatHeaderProps> = {}) {
+function render(props: Partial<ChatHeaderProps> = {}, path = '/') {
+  pathname = path
   return renderToStaticMarkup(
     createElement(ChatHeader, {
       selectedProvider: provider,
@@ -93,5 +95,21 @@ describe('ChatHeader', () => {
       'group-has-[[data-update-badge]]/header:min-w-[min(100%,18rem)]',
     )
     expect(classes(left)).not.toContain('min-w-[6.5rem]')
+  })
+})
+
+describe('the history button in the panel header', () => {
+  it('leads back to the open chat from the history page', () => {
+    const html = render({}, '/history')
+    expect(html).toContain('href="/"')
+    expect(html).toContain('title="Back to chat"')
+    // Starting a new chat from here still takes one click.
+    expect(html).toContain('title="New conversation in this tab"')
+  })
+
+  it('leads to history from the chat', () => {
+    const html = render()
+    expect(html).toContain('href="/history"')
+    expect(html).toContain('title="Chat history"')
   })
 })

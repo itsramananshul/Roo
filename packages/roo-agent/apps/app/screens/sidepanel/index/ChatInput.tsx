@@ -381,6 +381,16 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       if (list.length > 0) return onAddFiles(list)
     }
 
+    const sayWhyNotAttached = () => {
+      onAttachmentError?.(
+        !onAddFiles
+          ? 'Files can’t be attached in the full-page chat yet.'
+          : isBusy
+            ? 'Attach files after Roo finishes this reply.'
+            : 'Files can’t be attached right now.',
+      )
+    }
+
     const renderSendButton = () => {
       if (isBusy) {
         return (
@@ -449,10 +459,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           isDragging && 'ring-2 ring-[var(--accent-orange)]/50',
         )}
         onDragOver={(event) => {
-          if (!canAttach) return
           if (!event.dataTransfer.types.includes('Files')) return
+          // Without this the browser opens the file and no drop arrives.
           event.preventDefault()
-          setIsDragging(true)
+          if (canAttach) setIsDragging(true)
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={(event) => {
@@ -464,7 +474,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             types.includes('text/plain') &&
             !types.includes('text/uri-list')
           if (files.length > 0 || !textDrop) event.preventDefault()
-          if (files.length > 0 && canAttach) addFiles(files)
+          if (files.length === 0) return
+          if (canAttach) addFiles(files)
+          else sayWhyNotAttached()
         }}
       >
         {(attachments.length > 0 || isDragging || loadingPastes > 0) && (
@@ -540,6 +552,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   existingAttachmentCount: attachments.length,
                   attach: (files) => addFiles(files),
                   onError: onAttachmentError,
+                  onAttachDisabled: sayWhyNotAttached,
                 })
                 if (result.preventDefault) event.preventDefault()
                 if (result.pending) {

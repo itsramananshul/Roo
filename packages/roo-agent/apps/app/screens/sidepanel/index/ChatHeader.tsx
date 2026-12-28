@@ -53,9 +53,9 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   const navigate = useNavigate()
   const isHistoryPage = location.pathname === '/history'
 
-  const handleNewConversationFromHistory = () => {
+  const startNewConversation = () => {
     onNewConversation()
-    navigate('/')
+    if (isHistoryPage) navigate('/')
   }
 
   return (
@@ -111,27 +111,25 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 
       <UpdateAvailableBadge />
       <div className="ml-auto flex shrink-0 items-center gap-1.5 [a+&]:pl-2.5 max-[280px]:[a+&]:pl-1.5">
-        {!isHistoryPage && (
-          <button
-            type="button"
-            onClick={onNewConversation}
-            className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
-            title="New conversation in this tab"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={startNewConversation}
+          className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
+          title="New conversation in this tab"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
 
         {!hideHistory &&
           (isHistoryPage ? (
-            <button
-              type="button"
-              onClick={handleNewConversationFromHistory}
+            <Link
+              to="/"
               className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
-              title="New conversation"
+              title="Back to chat"
+              aria-label="Back to chat"
             >
-              <Plus className="h-4 w-4" />
-            </button>
+              <History className="h-4 w-4" />
+            </Link>
           ) : (
             <Link
               to="/history"
