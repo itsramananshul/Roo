@@ -148,10 +148,6 @@ function Transcript() {
   return createElement(ChatMessages, {
     messages,
     status: 'ready',
-    showJtbdPopup: false,
-    showDontShowAgain: false,
-    onTakeSurvey: () => {},
-    onDismissJtbdPopup: () => {},
   })
 }
 

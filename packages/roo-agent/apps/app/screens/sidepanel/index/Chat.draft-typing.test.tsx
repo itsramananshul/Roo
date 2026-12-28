@@ -57,16 +57,6 @@ mock.module('./ChatEmptyState', () => ({ ChatEmptyState: nothing }))
 mock.module('./AskUserCard', () => ({ AskUserCards: nothing }))
 mock.module('./SteerQueueCard', () => ({ SteerQueueCard: nothing }))
 mock.module('./GoalBanner', () => ({ GoalBanner: nothing }))
-mock.module('@/modules/jtbd-popup/jtbd-popup.hooks', () => ({
-  useJtbdPopup: () => ({
-    popupVisible: false,
-    showDontShowAgain: false,
-    recordMessageSent: () => {},
-    triggerIfEligible: () => {},
-    onTakeSurvey: () => {},
-    onDismiss: () => {},
-  }),
-}))
 
 // What the footer needs of the browser, and the harness has not.
 Object.assign(chrome.tabs, {

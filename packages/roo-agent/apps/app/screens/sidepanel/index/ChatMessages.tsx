@@ -32,7 +32,6 @@ import { BranchedFromLink } from './BranchedFromLink'
 import { ChatMessageActions } from './ChatMessageActions'
 import { ConnectAppCard } from './ConnectAppCard'
 import { getMessageSegments } from './getMessageSegments'
-import { JtbdPopup } from './JtbdPopup'
 import { UserMessageActions } from './MessageBranchActions'
 import {
   LOCAL_FILE_MARKDOWN_COMPONENTS,
@@ -48,20 +47,12 @@ export interface ChatMessagesProps {
   messages: UIMessage[]
   status: 'streaming' | 'submitted' | 'ready' | 'error'
   getActionForMessage?: (message: UIMessage) => ChatAction | undefined
-  showJtbdPopup: boolean
-  showDontShowAgain: boolean
-  onTakeSurvey: (opts?: { dontShowAgain?: boolean }) => void
-  onDismissJtbdPopup: (dontShowAgain: boolean) => void
 }
 
 export const ChatMessages: FC<ChatMessagesProps> = ({
   messages,
   status,
   getActionForMessage,
-  showJtbdPopup,
-  showDontShowAgain,
-  onTakeSurvey,
-  onDismissJtbdPopup,
 }) => {
   const isStreaming = status === 'streaming' || status === 'submitted'
   const { conversationId, ownSends } = useChatSessionContext()
@@ -101,13 +92,6 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
             )
           })}
           <SteerQueueBubbles />
-          {showJtbdPopup && (
-            <JtbdPopup
-              onTakeSurvey={onTakeSurvey}
-              onDismiss={onDismissJtbdPopup}
-              showDontShowAgain={showDontShowAgain}
-            />
-          )}
         </ConversationContent>
         <ConversationScrollButton />
       </Conversation>
