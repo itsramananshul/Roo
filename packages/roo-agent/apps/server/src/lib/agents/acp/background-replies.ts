@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { AcpxIdleUpdate } from '@roo/acpx-ai-provider'
 import type { AcpSessionRecord, AcpSessionStore } from 'acpx/runtime'
 import { logger } from '../../logger'
 
@@ -19,42 +20,38 @@ export interface AcpBackgroundReply {
 
 type Session = Pick<AcpBackgroundReply, 'agentId' | 'conversationId'>
 
-interface Watch extends Session {
-  replyId: string
-  /** The agent's text before this answer. */
-  before: string
-  /** The agent's text with this answer, as last saved. */
-  all: string
+/** Text of an agent, put together from the pieces it came in. */
+interface Said {
   text: string
+  /** The agent did something else since: more text is a paragraph of its own. */
+  isInterrupted: boolean
+}
+
+interface Watch extends Session, Said {
+  replyId: string
   /** The part of `text` that was reported. */
   reported: string
   changedAt: number
   timer?: ReturnType<typeof setTimeout>
 }
 
-/**
- * acpx saves at most every 500 ms while an agent writes, so a shorter wait
- * would report every piece of an answer by itself.
- */
+/** An agent writes in small pieces; a shorter wait would report each of them. */
 const QUIET_MS = 1_500
 /** Silence after which more text is an answer of its own. */
 const NEXT_REPLY_MS = 5_000
 
-/** The agent's own text in the conversation acpx saves, in order. */
-export function agentConversationText(record: AcpSessionRecord): string {
-  const texts: string[] = []
-  for (const message of record.messages ?? []) {
-    if (!message || typeof message !== 'object' || !('Agent' in message)) {
-      continue
-    }
-    const agent = message.Agent as { content?: Array<{ Text?: unknown }> }
-    for (const part of agent?.content ?? []) {
-      if (typeof part?.Text === 'string' && part.Text.length > 0) {
-        texts.push(part.Text)
-      }
-    }
-  }
-  return texts.join('\n\n')
+const INTERRUPTIONS = new Set(['tool_call', 'agent_thought_chunk'])
+
+function textOf({ sessionUpdate, content }: AcpxIdleUpdate): string {
+  if (sessionUpdate !== 'agent_message_chunk') return ''
+  const { type, text } = (content ?? {}) as { type?: unknown; text?: unknown }
+  return type === 'text' && typeof text === 'string' ? text : ''
+}
+
+function addText(said: Said, text: string): void {
+  if (said.isInterrupted && said.text) said.text += '\n\n'
+  said.isInterrupted = false
+  said.text += text
 }
 
 function endsWithPrompt(record: AcpSessionRecord): boolean {
@@ -64,14 +61,20 @@ function endsWithPrompt(record: AcpSessionRecord): boolean {
 
 /**
  * Reports what agents say between their turns, for example once a background
- * task has finished. acpx has no event for it: the text only appears in the
- * session record it saves.
+ * task has finished. The text is put together from the agent's own updates:
+ * acpx cuts it in the session record it saves.
+ *
+ *   turn ends ──▶ watch() ──▶ heard()… ──▶ flush() after a pause ──▶ listeners
+ *                                 next prompt in ──▶ finish()
  */
 export class BackgroundReplies {
   private readonly listeners = new Set<(reply: AcpBackgroundReply) => void>()
   private readonly watches = new Map<string, Watch>()
-  /** The agent's text as last saved, of sessions that are running a turn. */
-  private readonly running = new Map<string, string>()
+  /**
+   * What agents said after acpx had ended their turn, but before Roo had: the
+   * watch that is about to start takes it over.
+   */
+  private readonly early = new Map<string, Said>()
 
   constructor(
     private readonly quietMs = QUIET_MS,
@@ -87,35 +90,48 @@ export class BackgroundReplies {
 
   /** A turn has ended: from here on, more text is a late answer. */
   watch(sessionKey: string, { agentId, conversationId }: Session): void {
-    const before = this.running.get(sessionKey)
+    const early = this.early.get(sessionKey)
     this.forget(sessionKey)
-    if (before === undefined) return
-    this.watches.set(sessionKey, {
+    const watch: Watch = {
       agentId,
       conversationId,
       replyId: crypto.randomUUID(),
-      before,
-      all: before,
-      text: '',
+      text: early?.text ?? '',
+      isInterrupted: early?.isInterrupted ?? false,
       reported: '',
-      changedAt: 0,
-    })
+      changedAt: Date.now(),
+    }
+    this.watches.set(sessionKey, watch)
+    this.reportOnceQuiet(sessionKey, watch)
   }
 
-  /** Called with every record acpx saves. */
-  saved(record: AcpSessionRecord, isRunning: boolean): void {
-    const sessionKey = record.name || record.acpxRecordId
+  /** Called with every update an agent sends while acpx runs no turn. */
+  heard(sessionKey: string, update: AcpxIdleUpdate, isRunning: boolean): void {
     const watch = this.watches.get(sessionKey)
-    if (!isRunning && !watch) return
-    const all = agentConversationText(record)
-    if (watch) this.update(watch, all)
-    if (!isRunning) {
-      if (watch) this.reportOnceQuiet(sessionKey, watch)
-      return
+    let said: Said | undefined = watch
+    if (!said) {
+      if (!isRunning) return
+      said = this.early.get(sessionKey) ?? { text: '', isInterrupted: false }
+      this.early.set(sessionKey, said)
     }
-    this.running.set(sessionKey, all)
-    // The next prompt is in: what follows belongs to its turn.
-    if (watch && endsWithPrompt(record)) this.finish(sessionKey)
+    if (INTERRUPTIONS.has(update.sessionUpdate)) said.isInterrupted = true
+    const text = textOf(update)
+    if (!text) return
+    if (watch) this.startNextReply(watch)
+    addText(said, text)
+    if (watch) this.reportOnceQuiet(sessionKey, watch)
+  }
+
+  /**
+   * Called with every record acpx saves. One that ends with a prompt means the
+   * next turn has begun: what follows belongs to it, and what came before the
+   * first prompt was no answer to anything.
+   */
+  saved(record: AcpSessionRecord, isRunning: boolean): void {
+    if (!isRunning || !endsWithPrompt(record)) return
+    const sessionKey = record.name || record.acpxRecordId
+    this.early.delete(sessionKey)
+    this.finish(sessionKey)
   }
 
   /** Reports what is there now, without waiting for the answer to end. */
@@ -124,9 +140,10 @@ export class BackgroundReplies {
     if (!watch) return
     clearTimeout(watch.timer)
     watch.timer = undefined
-    if (watch.text === watch.reported) return
-    watch.reported = watch.text
-    const { agentId, conversationId, replyId, text } = watch
+    const text = watch.text.trim()
+    if (text === watch.reported) return
+    watch.reported = text
+    const { agentId, conversationId, replyId } = watch
     for (const listener of [...this.listeners]) {
       try {
         listener({ agentId, conversationId, replyId, text })
@@ -150,39 +167,35 @@ export class BackgroundReplies {
   forget(sessionKey: string): void {
     clearTimeout(this.watches.get(sessionKey)?.timer)
     this.watches.delete(sessionKey)
-    this.running.delete(sessionKey)
+    this.early.delete(sessionKey)
   }
 
   /** The same for every session `isMeant` picks. */
   forgetWhere(isMeant: (sessionKey: string) => boolean): void {
-    for (const sessionKey of [...this.watches.keys(), ...this.running.keys()]) {
+    for (const sessionKey of [...this.watches.keys(), ...this.early.keys()]) {
       if (isMeant(sessionKey)) this.forget(sessionKey)
     }
   }
 
-  private update(watch: Watch, all: string): void {
-    if (all === watch.all) return
+  /** After a long silence, more text is another answer. */
+  private startNextReply(watch: Watch): void {
     const now = Date.now()
-    const isNext =
-      watch.text !== '' &&
-      watch.text === watch.reported &&
-      now - watch.changedAt > this.nextReplyMs &&
-      all.startsWith(watch.all)
-    if (isNext || !all.startsWith(watch.before)) {
-      // Another answer, or acpx dropped its oldest messages.
-      watch.before = isNext ? watch.all : all
+    if (
+      watch.reported !== '' &&
+      watch.reported === watch.text.trim() &&
+      now - watch.changedAt > this.nextReplyMs
+    ) {
       watch.replyId = crypto.randomUUID()
+      watch.text = ''
       watch.reported = ''
     }
-    watch.all = all
-    watch.text = all.slice(watch.before.length).trim()
     watch.changedAt = now
   }
 
   private reportOnceQuiet(sessionKey: string, watch: Watch): void {
     clearTimeout(watch.timer)
     watch.timer = undefined
-    if (watch.text === watch.reported) return
+    if (watch.text.trim() === watch.reported) return
     watch.timer = setTimeout(() => this.flush(sessionKey), this.quietMs)
     watch.timer.unref?.()
   }

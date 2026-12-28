@@ -1363,6 +1363,12 @@ export class AcpAgentRuntime {
         ...(openCodeAsking
           ? { onAgentStart: () => startAsking(policy, openCodeAsking) }
           : {}),
+        onIdleUpdate: (sessionKey, update) =>
+          this.backgroundReplies.heard(
+            sessionKey,
+            update,
+            this.activeTurns.has(sessionKey),
+          ),
         processLifecycle: trackPids(pids, givenUp.signal, deleted),
       })
       const preparing = provider.prepare()

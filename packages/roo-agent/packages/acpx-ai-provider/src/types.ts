@@ -40,6 +40,12 @@ export interface AcpxMcpServerHttp {
 
 export type AcpxMcpServerConfig = AcpxMcpServerStdio | AcpxMcpServerHttp
 
+/** What an agent sent while no turn was running, as ACP words it. */
+export interface AcpxIdleUpdate {
+  sessionUpdate: string
+  content?: unknown
+}
+
 export interface AcpxProviderSettings {
   agent: string
   cwd?: string
@@ -119,6 +125,12 @@ export interface AcpxProviderSettings {
    * starts it again by itself. No prompt is sent before that start is ready.
    */
   onAgentStart?: () => Promise<AcpxAgentStart>
+  /**
+   * Called with what the agent sends between its turns, such as the answer to
+   * a background task. The session record holds the same, but shortened. Only
+   * honored when `runtime` is left undefined.
+   */
+  onIdleUpdate?: (sessionKey: string, update: AcpxIdleUpdate) => void
   _internal?: {
     generateId?: () => string
     now?: () => Date
