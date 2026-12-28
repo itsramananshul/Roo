@@ -102,6 +102,14 @@ describe('local history navigation', () => {
     expect(historyList(conversations, 'compare these', 6, now).total).toBe(2)
   })
 
+  it('finds the typed words in any order, but only all of them', () => {
+    const conversations = [row('a', now, 'Lisbon hotels')]
+    const total = (search: string) =>
+      historyList(conversations, search, 6, now).total
+    expect(total('hotels lisbon')).toBe(1)
+    expect(total('hotels madrid')).toBe(0)
+  })
+
   it('finds accented and Turkish words without accents', () => {
     const conversations = [
       row('a', now, 'İstanbul hotels'),

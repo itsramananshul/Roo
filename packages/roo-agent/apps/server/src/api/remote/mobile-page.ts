@@ -1388,8 +1388,10 @@ ${REMOTE_STREAM_SCRIPT}
   function renderDrawerList(){
     var query = searchQuery();
     var matched = S.searchMatched || {};
+    var words = query.split(/\s+/);
     var list = S.conversations.filter(function(conv){
-      return !query || matched[conv.id] || convTitle(conv).toLowerCase().indexOf(query) >= 0;
+      var title = convTitle(conv).toLowerCase();
+      return matched[conv.id] || words.every(function(word){ return title.indexOf(word) >= 0; });
     });
     var html = '';
     var runningRows = list.filter(function(conv){ return S.runningIds[conv.id]; });

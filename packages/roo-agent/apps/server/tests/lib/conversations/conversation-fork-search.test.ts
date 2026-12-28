@@ -514,6 +514,30 @@ describe('DbConversationStore fork', () => {
     expect(await ids('thanks')).toEqual([])
   })
 
+  test('history search finds every typed word in any order and in any user message', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('u1', 'Lisbon hotels'),
+        assistant('a1', 'Try the Alfama'),
+        user('u2', 'only with a pool'),
+        assistant('a2', 'Here are three'),
+        user('u3', 'thanks'),
+      ],
+      targetType: 'browseros',
+    })
+    const found = async (query: string) =>
+      (await store.searchHistory(query)).length === 1
+
+    expect(await found('hotels lisbon')).toBe(true)
+    expect(await found('pool  LISBON')).toBe(true)
+    expect(await found('thanks hotels')).toBe(true)
+    // One word that is missing, or only in a reply, is one too many.
+    expect(await found('hotels madrid')).toBe(false)
+    expect(await found('hotels alfama')).toBe(false)
+  })
+
   test('history search still finds a damaged chat by the title it is listed under', async () => {
     const { store, db } = createStoreWithDb(tempDirs)
     await store.save({

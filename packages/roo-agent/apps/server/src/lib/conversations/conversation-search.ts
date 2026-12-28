@@ -344,29 +344,34 @@ function foldForHistorySearch(text: string): string {
     .toLowerCase()
 }
 
-/** True when a title or a message contains the text typed into the search. */
+/** The typed words, each compared by itself so their order does not matter. */
+function historySearchWords(query: string): Set<string> {
+  return new Set(foldForHistorySearch(query).split(' ').filter(Boolean))
+}
+
+/** True when a title contains every word typed into the search. */
 export function matchesHistoryText(text: string, query: string): boolean {
-  return foldForHistorySearch(text).includes(foldForHistorySearch(query))
+  const folded = foldForHistorySearch(text)
+  return [...historySearchWords(query)].every((word) => folded.includes(word))
 }
 
 /**
- * True when the conversation's title or any message the user wrote contains
- * the query. Replies and server-written notes are not searched.
+ * True when every word of the query is somewhere in the messages the user
+ * wrote; the title is one of them. Replies and server-written notes are not
+ * searched.
  */
 export function matchesUserHistorySearch(
   conversation: SearchableConversation,
   query: string,
 ): boolean {
-  const needle = foldForHistorySearch(query)
-  if (!needle) return true
-  const title = conversationTitle(conversation.messages)
-  if (title && foldForHistorySearch(title).includes(needle)) return true
+  const missing = historySearchWords(query)
   for (const message of conversation.messages) {
+    if (missing.size === 0) break
     if (message.role !== 'user') continue
-    const text = searchableMessageText(message)
-    if (text && foldForHistorySearch(text).includes(needle)) return true
+    const text = foldForHistorySearch(searchableMessageText(message))
+    for (const word of missing) if (text.includes(word)) missing.delete(word)
   }
-  return false
+  return missing.size === 0
 }
 
 function scoreText(
