@@ -20,11 +20,14 @@ mock.module('./ChatSearchDialog', () => ({ ChatSearchButton: () => null }))
 mock.module('./HeaderOverflowMenu', () => ({
   HeaderOverflowMenu: () => null,
 }))
-mock.module('./ChatModelSelector', () => ({ ChatModelSelector: () => null }))
+mock.module('./ChatModelSelector', () => ({
+  ChatModelSelector: () => createElement('button', { type: 'button' }, 'Opus'),
+}))
 mock.module('@/lib/llm-providers/providerIcons', () => ({
   ProviderIcon: () => null,
 }))
 
+type ChatHeaderProps = import('./ChatHeader').ChatHeaderProps
 const { ChatHeader } = await import('./ChatHeader')
 
 const provider: Provider = {
@@ -34,7 +37,7 @@ const provider: Provider = {
   kind: 'llm',
 }
 
-function render() {
+function render(props: Partial<ChatHeaderProps> = {}) {
   return renderToStaticMarkup(
     createElement(ChatHeader, {
       selectedProvider: provider,
@@ -42,6 +45,7 @@ function render() {
       onSelectProvider: () => {},
       onNewConversation: () => {},
       hasMessages: true,
+      ...props,
     }),
   )
 }
@@ -60,13 +64,34 @@ describe('ChatHeader', () => {
     ).document
     const header = document.querySelector('header')
     const left = header?.querySelector('div')
-    const right = left?.nextElementSibling
+    const update = left?.nextElementSibling
+    const right = update?.nextElementSibling
     expect(classes(header)).toContain('flex-wrap')
     expect(classes(header)).toContain('gap-y-1.5')
     expect(classes(left)).toContain('min-w-[6.5rem]')
+    // Update stands by itself, so it can stay beside the name while the round
+    // buttons keep together on the line below.
+    expect(update?.textContent).toBe('Update')
     expect(classes(right)).toContain('ml-auto')
-    expect(classes(right)).toContain('flex-wrap')
-    expect(html).not.toContain('max-[280px]')
+    expect(classes(right)).toContain('shrink-0')
+    expect(classes(right)).not.toContain('flex-wrap')
     expect(html).toContain(provider.name)
+  })
+
+  it('keeps room for both the agent and the model name', () => {
+    const html = render({
+      acpModel: { agentId: 'a1', onModelChange: () => {} },
+    })
+    const left = parseHTML(
+      `<!doctype html><html><body>${html}</body></html>`,
+    ).document.querySelector('header > div')
+    expect(left?.textContent).toContain('Opus')
+    // No more than the 190 px a 360 px panel has without an update, or that
+    // header would get a second line at 100% too.
+    expect(classes(left)).toContain('min-w-[min(100%,11.75rem)]')
+    expect(classes(left)).toContain(
+      'group-has-[[data-update-badge]]/header:min-w-[min(100%,18rem)]',
+    )
+    expect(classes(left)).not.toContain('min-w-[6.5rem]')
   })
 })
