@@ -667,6 +667,41 @@ describe('document_xlsx and document_csv', () => {
     expect(notes?.views ?? []).toHaveLength(0)
   })
 
+  it('writes ISO dates and date formulas as real Excel dates', async () => {
+    const result = await executeTool(
+      document_xlsx,
+      {
+        filename: 'dates',
+        sheets: [
+          {
+            name: 'A',
+            rows: [
+              [
+                '2026-03-01',
+                { formula: 'TODAY()+30' },
+                { formula: 'DATE(2026,3,1)' },
+                '2026-02-30',
+              ],
+            ],
+          },
+        ],
+      },
+      { session },
+    )
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(readFileSync(pathOf(result))))
+    const sheet = workbook.getWorksheet('A')
+    expect(sheet?.getCell('A1').numFmt).toBe('yyyy-mm-dd')
+    const value = sheet?.getCell('A1').value
+    expect(value instanceof Date).toBe(true)
+    if (!(value instanceof Date)) throw new Error('not a date')
+    expect(value.toISOString().slice(0, 10)).toBe('2026-03-01')
+    expect(sheet?.getCell('B1').numFmt).toBe('yyyy-mm-dd')
+    expect(sheet?.getCell('B1').value).toMatchObject({ formula: 'TODAY()+30' })
+    expect(sheet?.getCell('C1').numFmt).toBe('yyyy-mm-dd')
+    expect(sheet?.getCell('D1').value).toBe('2026-02-30')
+  })
+
   it('wraps cells whose text has more than one line', async () => {
     const result = await executeTool(
       document_xlsx,
