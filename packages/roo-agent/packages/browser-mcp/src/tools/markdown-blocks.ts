@@ -423,6 +423,10 @@ const ENDS_IN_WINDOWS_PATH = new RegExp(
 
 const ESCAPES = [WINDOWS_PATH, /\\(?<escaped>[!-/:-@[-`{-~])/.source]
 
+const LINK_ADDRESS = String.raw`(?:[^()\s]|\([^()\s]*\))+`
+const LINK_TITLE = String.raw`(?:\s+"[^"]*")?`
+const LINK_TARGET = `${LINK_ADDRESS}${LINK_TITLE}`
+
 const INLINE = [
   // Bare web addresses stay as they are.
   String.raw`(?:https?:\/\/|www\.)[^\s<>[\]\x60]+`,
@@ -432,7 +436,10 @@ const INLINE = [
   String.raw`${UNDERSCORE_OPENS}_(?![\s_])(?<italicLine>.+?)(?<!\s)_${UNDERSCORE_CLOSES}`,
   String.raw`(?<!\x60)(?<ticks>\x60{2,})(?!\x60)(?<multiCode>[\s\S]*?)(?<!\x60)\k<ticks>(?!\x60)`,
   String.raw`\x60(?<code>[^\x60]+)\x60`,
-  String.raw`(?<image>!)?\[(?<label>[^\]]*)\]\((?<link>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)`,
+  // A picture inside a link, as in badges: its label, with the link's address.
+  String.raw`\[!\[(?<badge>[^\]]*)\]\(${LINK_TARGET}\)\]\((?<badgeLink>${LINK_ADDRESS})${LINK_TITLE}\)`,
+  String.raw`!\[(?<picture>[^\]]*)\]\((?<pictureLink>${LINK_ADDRESS})${LINK_TITLE}\)`,
+  String.raw`\[(?<label>[^\]]+)\]\((?<link>${LINK_ADDRESS})${LINK_TITLE}\)`,
 ]
 
 const INLINE_MARKDOWN = new RegExp([...ESCAPES, ...INLINE].join('|'), 'gu')
@@ -459,9 +466,15 @@ export function parseInline(
       italicLine,
       multiCode,
       code,
-      label,
-      link,
+      badge,
+      badgeLink,
+      picture,
+      pictureLink,
     } = match.groups ?? {}
+    const label = match.groups?.label ?? badge ?? picture
+    const address = match.groups?.link ?? badgeLink ?? pictureLink ?? ''
+    // Only a web address is of use to who reads the document.
+    const isReachable = picture === undefined || /^https?:/i.test(address)
     const bold = boldStar ?? boldLine
     const italic = italicStar ?? italicLine
     let found: InlineRun[]
@@ -483,7 +496,10 @@ export function parseInline(
     } else if (code !== undefined) {
       found = [{ text: code, code: true }]
     } else if (label !== undefined) {
-      found = parseInline(label, options).map((run) => ({ ...run, link }))
+      found = parseInline(label, options).map((run) => ({
+        ...run,
+        ...(isReachable && { link: address }),
+      }))
     } else {
       continue // A path or a bare web address: part of the text around it.
     }

@@ -470,7 +470,17 @@ export const document_docx = defineTool({
     }
     const written = args.markdown ? parseMarkdownBlocks(args.markdown) : []
     const blockCount = structured.length + written.length
-    const pictures = args.markdown ? countMarkdownPictures(args.markdown) : 0
+    const pictures =
+      countMarkdownPictures(args.markdown ?? '') +
+      (args.blocks ?? [])
+        .filter((block) => block.type !== 'code')
+        .flatMap(({ text, items, header, rows }) => [
+          text ?? '',
+          ...(items ?? []),
+          ...(header ?? []),
+          ...(rows ?? []).flat(),
+        ])
+        .reduce((sum, text) => sum + countMarkdownPictures(text), 0)
     const bytes = await buildDocx(
       args.title?.trim() || undefined,
       structured,
@@ -482,7 +492,7 @@ export const document_docx = defineTool({
       content: bytes,
     })
     const picturesNote = pictures
-      ? `\n${pictures} picture(s) in the Markdown were not added; this tool makes text-only Word documents.`
+      ? `\n${pictures} picture(s) in the text were not added; this tool makes text-only Word documents.`
       : ''
     return textResult(
       `Saved the Word document (${blockCount} blocks, ${bytes.length} bytes) to: ${path}${picturesNote}`,
