@@ -53,7 +53,11 @@ const SECURITY_ITEM_NOT_FOUND = 44
 export const VAULT_DIR_MODE = 0o700
 export const VAULT_FILE_MODE = 0o600
 
-export type KeyProblem = 'missing' | 'damaged'
+/** Why the key cannot be used, with the text for the user. */
+export interface KeyProblem {
+  reason: 'missing' | 'damaged'
+  message: string
+}
 
 export interface VaultKeyProvider {
   /**
@@ -66,7 +70,7 @@ export interface VaultKeyProvider {
    * and never moves a file: a lost key may still be put back.
    */
   existingKey?(): Promise<Buffer>
-  /** Why the key cannot be used now, as far as known without asking anyone. */
+  /** Why the key cannot be used now, as far as known without a prompt. */
   problem?(): Promise<KeyProblem | undefined>
 }
 
@@ -280,7 +284,7 @@ function parseJson(
 }
 
 const CANNOT_OPEN =
-  'Saved keys and sign-ins cannot be opened; nothing was changed.'
+  'Your saved two-factor keys and sign-ins are all still there, but Roo cannot open them without it.'
 const NEW_KEY_ON_SAVE =
   'If not, save your two-factor keys and sessions again: Roo then makes a new key and keeps the old files.'
 
@@ -296,8 +300,15 @@ export function fileKeyProvider(dir: string): VaultKeyProvider {
     return found
   }
 
+  const explain = (reason: KeyProblem['reason']): KeyProblem => ({
+    reason,
+    message: `The file with Roo's encryption key (${path}) is ${reason}. ${CANNOT_OPEN} If you have a backup of the file, put it back. ${NEW_KEY_ON_SAVE}`,
+  })
+
   /** Looks again under the lock: another Roo may have made or restored it. */
-  const restoreOrMake = (mayMake: boolean): Promise<Buffer | KeyProblem> =>
+  const restoreOrMake = (
+    mayMake: boolean,
+  ): Promise<Buffer | KeyProblem['reason']> =>
     withFileLock(path, async () => {
       const found = await read()
       if (found.status === 'ok') return found.key
@@ -337,13 +348,11 @@ export function fileKeyProvider(dir: string): VaultKeyProvider {
         await restoreOrMake(false).catch(() => {})
         return key
       }
-      throw new Error(
-        `The file with Roo's encryption key (${path}) is ${found.status}. ${CANNOT_OPEN} If you have a backup of the file, put it back. ${NEW_KEY_ON_SAVE}`,
-      )
+      throw new Error(explain(found.status).message)
     },
     async problem() {
       const found = await read()
-      return found.status === 'ok' || known ? undefined : found.status
+      return found.status === 'ok' || known ? undefined : explain(found.status)
     },
   }
 }
@@ -392,20 +401,26 @@ export function keychainKeyProvider(
   run: SecurityRunner = runSecurity,
   dir?: string,
 ): VaultKeyProvider {
-  const findArgs = [
+  const lookArgs = [
     'find-generic-password',
     '-s',
     KEYCHAIN_SERVICE,
     '-a',
     KEYCHAIN_ACCOUNT,
-    '-w',
   ]
+  const findArgs = [...lookArgs, '-w']
+  const MISSING: KeyProblem = {
+    reason: 'missing',
+    message: `Roo's encryption key ("${KEYCHAIN_SERVICE}") is missing from the macOS Keychain. ${CANNOT_OPEN} If you have a backup of the Keychain, restore it. ${NEW_KEY_ON_SAVE}`,
+  }
+  const DAMAGED: KeyProblem = {
+    reason: 'damaged',
+    message: `Roo's encryption key ("${KEYCHAIN_SERVICE}") in the macOS Keychain is damaged. ${CANNOT_OPEN} If you have a backup of the Keychain, restore it. If not, delete that item in Keychain Access and save again: Roo then makes a new key and keeps the old files.`,
+  }
   const decode = (stdout: string) => {
     const key = Buffer.from(stdout.trim(), 'base64')
     if (key.length === KEY_BYTES) return key
-    throw new Error(
-      `Roo's encryption key ("${KEYCHAIN_SERVICE}") in the macOS Keychain is damaged. ${CANNOT_OPEN} If you have a backup of the Keychain, restore it. If not, delete that item in Keychain Access and save again: Roo then makes a new key and keeps the old files.`,
-    )
+    throw new Error(DAMAGED.message)
   }
   let cached: Promise<Buffer> | undefined
   let problem: KeyProblem | undefined
@@ -414,7 +429,7 @@ export function keychainKeyProvider(
   const find = async (): Promise<Buffer | undefined> => {
     const found = await run(findArgs)
     if (found.code === SECURITY_ITEM_NOT_FOUND) {
-      problem = 'missing'
+      problem = MISSING
       return undefined
     }
     // Any other failure (locked, denied, timed out) must not make a key:
@@ -425,7 +440,7 @@ export function keychainKeyProvider(
       problem = undefined
       return key
     } catch (error) {
-      problem = 'damaged'
+      problem = DAMAGED
       throw error
     }
   }
@@ -480,12 +495,17 @@ export function keychainKeyProvider(
       if (cached) return cached
       const key = await find()
       if (key) return remember(Promise.resolve(key))
-      throw new Error(
-        `Roo's encryption key ("${KEYCHAIN_SERVICE}") is missing from the macOS Keychain. ${CANNOT_OPEN} If you have a backup of the Keychain, restore it. ${NEW_KEY_ON_SAVE}`,
-      )
+      throw new Error(MISSING.message)
     },
-    // Only what a use of the key has shown: looking could bring up a prompt.
-    problem: async () => problem,
+    async problem() {
+      if (cached) return undefined
+      // Asks only whether the item is there. Reading its value (-w) could
+      // bring up a Keychain question, so a damaged one shows once it is used.
+      const looked = await run(lookArgs).catch(() => undefined)
+      if (looked?.code === SECURITY_ITEM_NOT_FOUND) problem = MISSING
+      else if (looked?.code === 0 && problem === MISSING) problem = undefined
+      return problem
+    },
   }
 }
 

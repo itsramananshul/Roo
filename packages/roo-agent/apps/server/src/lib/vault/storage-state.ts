@@ -200,7 +200,12 @@ export class StorageStateStore {
     payload: StorageStatePayload,
   ): Promise<StorageStateInfo> {
     const existing = await this.list()
-    if (existing.length >= STORAGE_STATE_LIMITS.MAX_STATES) {
+    // Without their key the saved ones are not shown, so none could be deleted.
+    // Sealing sets them aside, or says why it cannot.
+    if (
+      existing.length >= STORAGE_STATE_LIMITS.MAX_STATES &&
+      !(await this.vault.keyProblem().catch(() => undefined))
+    ) {
       throw new Error(
         `At most ${STORAGE_STATE_LIMITS.MAX_STATES} saved sessions; delete some first.`,
       )

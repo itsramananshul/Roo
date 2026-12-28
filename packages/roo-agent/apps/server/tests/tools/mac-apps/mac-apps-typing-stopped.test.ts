@@ -35,7 +35,6 @@ function login(focus: 'user' | 'password' = 'user') {
   const mac = fakeMac([front, terminal])
   const ctx: MacAppsContext = {
     conversationId: 'c1',
-    userRequest: () => '',
     session: new MacAppsSession(),
     platform: 'darwin',
     run: async (req) => ({ ok: true, value: mac.run(req) }),

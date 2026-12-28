@@ -22,7 +22,6 @@ import {
 import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { usePanelDraft } from '@/modules/chat/panel-draft.hooks'
 import { draftAfterSend } from '@/modules/chat-actions/draft-after-send'
-import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { AskUserCards } from './AskUserCard'
 import { buildChatErrorProps } from './Chat.helpers'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -64,15 +63,6 @@ export const Chat = () => {
     setConversationGoal,
     conversationId,
   } = useChatSessionContext()
-
-  const {
-    popupVisible,
-    showDontShowAgain,
-    recordMessageSent,
-    triggerIfEligible,
-    onTakeSurvey,
-    onDismiss: onDismissJtbdPopup,
-  } = useJtbdPopup()
 
   // Coming back from the history screen picks up the draft left here. A
   // conversation being opened from there starts with its own.
@@ -210,21 +200,6 @@ export const Chat = () => {
       if (!hasRestoredDraftRef.current) setAttachedTabs(currentTab)
     })()
   }, [draft])
-
-  // Trigger JTBD popup when AI finishes responding
-  const previousChatStatus = useRef(status)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally only trigger on status change
-  useEffect(() => {
-    const aiWasProcessing =
-      previousChatStatus.current === 'streaming' ||
-      previousChatStatus.current === 'submitted'
-    const aiJustFinished = aiWasProcessing && status === 'ready'
-
-    if (aiJustFinished && messages.length > 0) {
-      triggerIfEligible()
-    }
-    previousChatStatus.current = status
-  }, [status])
 
   const handleAccessModeChange = (newMode: ChatAccessMode) => {
     setAccessMode(newMode)
@@ -372,7 +347,6 @@ export const Chat = () => {
     if (goal && goal === savingGoalRef.current) return
     const sendText = goal ?? messageText
     if (!sendText) return
-    recordMessageSent()
 
     // A message typed while the agent is working joins that run. It is not a
     // stop: the server folds it into the agent's next step, or, with "steer
@@ -427,10 +401,6 @@ export const Chat = () => {
             messages={messages}
             status={status}
             getActionForMessage={getActionForMessage}
-            showJtbdPopup={popupVisible}
-            showDontShowAgain={showDontShowAgain}
-            onTakeSurvey={onTakeSurvey}
-            onDismissJtbdPopup={onDismissJtbdPopup}
           />
         )}
         {lostTarget && selectedProvider && (

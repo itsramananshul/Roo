@@ -3,7 +3,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { consoleTool } from './console'
 import { executeTool } from './framework'
-import { drivesPage } from './tab-guard'
+import { drivesPage, releaseTabsLive } from './tab-guard'
 import { tabs } from './tabs'
 
 /** A minimal page registry plus the CDP calls the guard makes. */
@@ -359,6 +359,18 @@ describe('tab ownership guard', () => {
     )
     expect(refused.isError).toBe(true)
     expect(JSON.stringify(refused.content)).toContain('another agent')
+  })
+
+  it('does not wake a sleeping tab when the run is over', async () => {
+    const { session } = fakeSession()
+    const asked: unknown[] = []
+    const { getSession } = session.pages
+    session.pages.getSession = async (pageId, options) => {
+      asked.push(options)
+      return await getSession(pageId, options)
+    }
+    await releaseTabsLive(session, agent.id, [102])
+    expect(asked).toEqual([{ wake: false }])
   })
 
   it('leaves in-process callers without an identity unrestricted', async () => {

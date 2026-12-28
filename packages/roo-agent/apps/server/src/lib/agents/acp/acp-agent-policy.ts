@@ -47,6 +47,8 @@ export interface BuildAcpAgentPolicyInput {
   readOnly: boolean
   /** Autonomy for this turn. Defaults to `full`. */
   accessMode?: ChatAccessMode
+  /** A chat of an Incognito window: the agent may keep no transcript of it. */
+  incognito?: boolean
   browserContext?: BrowserContext
   resourcesDir?: string | null
   rooDir?: string | null
@@ -75,6 +77,8 @@ export interface AcpAgentPolicy {
   openCodeAsking?: OpenCodeAsking
   /** What makes Claude Code ask where a project allows (claude-asking.ts). */
   claudeSettings?: ClaudeAskingSettings
+  /** False: Claude Code writes no transcript, so no session can be resumed. */
+  claudeTranscript?: false
 }
 
 export async function buildAcpAgentPolicy(
@@ -159,6 +163,9 @@ export async function buildAcpAgentPolicy(
         }
       : {}),
     ...(claudeSettings ? { claudeSettings } : {}),
+    ...(input.incognito && input.agent.type === 'claude'
+      ? { claudeTranscript: false }
+      : {}),
   }
 }
 

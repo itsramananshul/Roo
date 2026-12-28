@@ -7,7 +7,7 @@ import {
   toChatError,
   toChatErrorText,
 } from '../../src/agent/chat-error'
-import { isTransientTurnError } from '../../src/api/services/turn-chain'
+import { passingFailure } from '../../src/api/services/provider-outage'
 
 function apiCallError(
   overrides: Partial<ConstructorParameters<typeof APICallError>[0]> = {},
@@ -56,7 +56,7 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(false)
     expect(error.statusCode).toBe(429)
     expect(
-      isTransientTurnError(
+      passingFailure(
         toChatErrorText(
           apiCallError({
             statusCode: 429,
@@ -67,7 +67,7 @@ describe('toChatError', () => {
           { provider: 'openai' },
         ),
       ),
-    ).toBe(false)
+    ).toBeUndefined()
   })
 
   it('keeps retrying a Gemini limit that ends in seconds', () => {

@@ -5,6 +5,7 @@
  */
 
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
+import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import type {
   ConversationPanelAssignments,
   ConversationRunStatus,
@@ -104,14 +105,16 @@ export interface StartConversationRunInput {
   onSettled?: (
     status: Exclude<ConversationRunStatus, 'running'>,
     leftovers: string[],
-    entries: SettledSteer[],
+    entries: QueuedSteer[],
   ) => void
 }
 
-/** An instruction still queued when its run ended. */
-export interface SettledSteer {
+/** An instruction the agent has not been given yet. */
+export interface QueuedSteer {
   id: string
   text: string
+  /** The tab the user sent it from; none when it came from the phone. */
+  browserContext?: BrowserContext
 }
 
 export interface StartedConversationRun {
@@ -140,9 +143,7 @@ export type SteerMutationResult =
   | { ok: true; steer: PendingSteer }
   | { ok: false; reason: 'not_found' | 'delivered' | 'delivering' }
 
-interface SteerEntry {
-  id: string
-  text: string
+interface SteerEntry extends QueuedSteer {
   createdAt: number
   updatedAt: number
   delivering: boolean
@@ -213,6 +214,16 @@ export interface ActiveConversationRun {
    * `atEnd` is for what belongs below the whole reply, not to a tool call.
    */
   tellUser(markdown: string, options?: { atEnd?: boolean }): boolean
+  /**
+   * Opens a line about what the run is waiting for. It can still grow, and is
+   * not saved: once the run goes on, it says nothing any more.
+   */
+  openStatusLine(text: string): StatusLine | undefined
+}
+
+export interface StatusLine {
+  add(text: string): void
+  end(): void
 }
 
 export interface ConversationRunActivity {
@@ -524,6 +535,7 @@ export class ConversationRuns {
       markWorkingTabs: (tabIds) => this.markWorkingTabs(record, tabIds),
       hasOpenToolCall: () => hasOpenToolCall(record.chunks),
       tellUser: (markdown, options) => this.tellUser(record, markdown, options),
+      openStatusLine: (text) => this.openStatusLine(record, text),
     }
   }
 
@@ -558,6 +570,27 @@ export class ConversationRuns {
     this.publishChunk(record, { type: 'text-delta', id, delta: text })
     this.publishChunk(record, { type: 'text-end', id })
     return true
+  }
+
+  private openStatusLine(
+    record: ConversationRunRecord,
+    text: string,
+  ): StatusLine | undefined {
+    const isLive = () => this.liveRecord(record.conversationId) === record
+    if (!isLive()) return undefined
+    const id = `status-${crypto.randomUUID()}`
+    const add = (delta: string) => {
+      if (isLive()) this.publishChunk(record, { type: 'text-delta', id, delta })
+    }
+    this.publishChunk(record, { type: 'text-start', id })
+    add(`\n\n${text}`)
+    return {
+      add,
+      end: () => {
+        add('.\n\n')
+        if (isLive()) this.publishChunk(record, { type: 'text-end', id })
+      },
+    }
   }
 
   /**
@@ -596,6 +629,7 @@ export class ConversationRuns {
     conversationId: string,
     message: string,
     id?: string,
+    browserContext?: BrowserContext,
   ): PendingSteer | undefined {
     const record = this.runs.get(conversationId)
     if (
@@ -612,7 +646,7 @@ export class ConversationRuns {
       if (existing) return toPendingSteer(existing)
       if (record.deliveredSteerIds.has(id)) return undefined
     }
-    const entry = newSteerEntry(text, id)
+    const entry = newSteerEntry(text, id, browserContext)
     record.steers.push(entry)
     record.onQueueChange?.()
     this.offerSteer(record, entry)
@@ -624,6 +658,13 @@ export class ConversationRuns {
     const record = this.runs.get(conversationId)
     if (record?.status !== 'running') return []
     return record.steers.map(toPendingSteer)
+  }
+
+  /** The same with the tabs they were sent from, which clients don't get. */
+  queuedSteers(conversationId: string): QueuedSteer[] {
+    const record = this.runs.get(conversationId)
+    if (record?.status !== 'running') return []
+    return record.steers.map(toQueuedSteer)
   }
 
   /**
@@ -1053,6 +1094,14 @@ export class ConversationRuns {
     return true
   }
 
+  /** Whether a tab still shows this conversation or was opened by its run. */
+  hasTabs(conversationId: string): boolean {
+    return (
+      this.panelTabsOf(conversationId).length > 0 ||
+      (this.runs.get(conversationId)?.workingTabIds.size ?? 0) > 0
+    )
+  }
+
   /** Tabs whose side panel is routed to this conversation now. */
   panelTabsOf(conversationId: string): number[] {
     const tabIds: number[] = []
@@ -1276,10 +1325,7 @@ export class ConversationRuns {
     // completed run hands its leftovers on as delivered (they become the next
     // turn); a stopped or failed run's leftovers never reached the agent.
     const remaining = record.steers.splice(0)
-    const entries = remaining.map((entry) => ({
-      id: entry.id,
-      text: entry.text,
-    }))
+    const entries = remaining.map(toQueuedSteer)
     const leftovers =
       status === 'completed'
         ? this.markDelivered(record, remaining)
@@ -1444,7 +1490,11 @@ export function noticesIn(message: UIMessage): RunNotice[] {
   )
 }
 
-function newSteerEntry(text: string, id?: string): SteerEntry {
+function newSteerEntry(
+  text: string,
+  id?: string,
+  browserContext?: BrowserContext,
+): SteerEntry {
   const now = Date.now()
   return {
     id: id ?? crypto.randomUUID(),
@@ -1452,7 +1502,12 @@ function newSteerEntry(text: string, id?: string): SteerEntry {
     createdAt: now,
     updatedAt: now,
     delivering: false,
+    ...(browserContext && { browserContext }),
   }
+}
+
+function toQueuedSteer({ id, text, browserContext }: SteerEntry): QueuedSteer {
+  return { id, text, ...(browserContext && { browserContext }) }
 }
 
 function toPendingSteer(entry: SteerEntry): PendingSteer {

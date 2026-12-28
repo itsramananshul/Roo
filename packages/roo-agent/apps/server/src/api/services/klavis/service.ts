@@ -8,6 +8,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { KLAVIS_PROXY_RETRY_BACKOFF_MS } from '@roo/shared/constants/timeouts'
 import type { ToolSet } from 'ai'
 import { logger } from '../../../lib/logger'
+import { SlowAppCalls } from '../../../lib/slow-app-calls'
 import type { KlavisApiKeySource, KlavisApiKeyStore } from './api-key-store'
 import {
   getConnectorCatalog,
@@ -122,6 +123,8 @@ export class KlavisService {
     deps: ConnectKlavisStrataSessionDeps,
   ) => Promise<KlavisSessionHandle>
   private readonly retryDelaysMs: readonly number[]
+  /** Outlives a session: a call lost with it must not be started again. */
+  private readonly slowCalls = new SlowAppCalls()
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private session: KlavisSessionHandle | null = null
   private stopped = false
@@ -510,6 +513,7 @@ export class KlavisService {
       catalog: this.listAvailableConnectors(),
       proxyStatus: this.getProxyStatus(),
       session: this.status.state === 'ready' ? this.session : null,
+      slowCalls: this.slowCalls,
       scope,
       createConnectionIntent: (serverName: string) =>
         this.createConnectionIntent(serverName),

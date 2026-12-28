@@ -161,6 +161,28 @@ describe('/browsing-memory routes', () => {
     expect((await capture()).reason).not.toBe('agent-opened')
   })
 
+  it('remembers what the user opens in his own tab that a Full access agent uses', async () => {
+    useTempDb()
+    const browserSession = {}
+    const ownership = tabOwnershipOf(browserSession)
+    const agent = { id: 'conversation:run', label: 'run', fullAccess: true }
+    expect(ownership.checkDrive(7, agent).ok).toBe(true)
+    // One it opened itself is still not his.
+    ownership.claim(8, agent)
+    const app = createBrowsingMemoryRoutes({
+      browserSession: browserSession as never,
+    })
+    const reasonFor = async (tabId: number) => {
+      const response = await app.request(
+        '/capture',
+        json({ tabId, url: 'https://example.com/a' }),
+      )
+      return ((await response.json()) as { reason?: string }).reason
+    }
+    expect(await reasonFor(7)).not.toBe('agent-opened')
+    expect(await reasonFor(8)).toBe('agent-opened')
+  })
+
   it('keeps a new pause even when the paused list is full', async () => {
     useTempDb()
     const app = createBrowsingMemoryRoutes()

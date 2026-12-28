@@ -5,6 +5,7 @@
  */
 
 import { setOwnServerPort } from '@roo/browser-mcp/tools/own-file'
+import { STREAM_SOCKET_PATH } from '@roo/shared/constants/stream-socket'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
@@ -62,6 +63,7 @@ import { createSearchRoutes } from './search'
 import { createSecretsRoutes } from './secrets'
 import { createShutdownRoute } from './shutdown'
 import { createStatusRoute } from './status'
+import { createStreamSocketRoute } from './stream-socket'
 import { createTranscribeRoutes } from './transcribe'
 import { createUpdatesRoutes } from './updates'
 import { createWatchRoutes } from './watches'
@@ -157,6 +159,12 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   // Chrome leaves Origin out of an extension page's GET; those need the key.
   app.use('/*', requireAppKey())
   app.route('/app-key', createAppKeyRoute())
+  app.route(
+    STREAM_SOCKET_PATH,
+    createStreamSocketRoute({
+      answer: async (request, env) => app.fetch(request, env),
+    }),
+  )
 
   // System and runtime routes behind the trusted-origin check.
   app.route('/system/health', createHealthRoute({ browser }))

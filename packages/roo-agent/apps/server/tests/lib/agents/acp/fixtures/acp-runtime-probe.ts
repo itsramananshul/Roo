@@ -46,6 +46,8 @@
  *   `FAKE_ACP_MODES`.
  * - `incognito`: a warm-up and two turns that must not be saved. The agent's
  *   process is closed after each turn, so the second one resumes the session.
+ *   `incognito-killed` ends the process from outside instead. `transcripts`
+ *   says for each session new/load whether the agent may keep a transcript.
  * - `custom-apps`: two turns with an SSE-only app and one that is not running,
  *   for an agent that refuses SSE. The second app is started between the turns.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
@@ -376,7 +378,7 @@ try {
         abortAfterMs: plan === 'resume-stop' ? 300 : undefined,
       }),
     )
-  } else if (plan === 'incognito') {
+  } else if (plan.startsWith('incognito')) {
     await runtime.warm({
       agent,
       conversationId: 'c1',
@@ -385,7 +387,20 @@ try {
       persist: false,
     })
     turns.push(await turn('one', { persist: false }))
-    turns.push(await turn('two', { persist: false }))
+    if (plan === 'incognito-killed') {
+      for (const pid of new Set(
+        readFileSync(log, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => (JSON.parse(line) as { pid: number }).pid),
+      )) {
+        process.kill(pid, 'SIGKILL')
+      }
+      await Bun.sleep(300)
+    }
+    turns.push(
+      await turn('two', { persist: false, earlier: [userMessage('one')] }),
+    )
   } else if (plan === 'custom-apps') {
     const serve = (port: number, status: number) =>
       Bun.serve({
@@ -459,6 +474,7 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
         method: string
         pid: number
         systemPrompt?: string
+        transcript?: boolean
         promptText?: string
         images?: number
         model?: string
@@ -511,6 +527,6 @@ const sessionsDir = join(dir, 'state', 'sessions')
 const savedFiles = existsSync(sessionsDir) ? readdirSync(sessionsDir).length : 0
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), promptImages: requests.filter((r) => r.method === 'session/prompt').map((r) => r.images ?? 0), promptModes: requests.filter((r) => r.method === 'session/prompt').map((r) => r.mode), ranOn: requests.filter((r) => r.method === 'session/prompt').map((r) => `${r.model}/${r.effort}`), launches: pids.length, alive: alive.length, orphans, savedFiles, taskkills, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), transcripts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.transcript), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), promptImages: requests.filter((r) => r.method === 'session/prompt').map((r) => r.images ?? 0), promptModes: requests.filter((r) => r.method === 'session/prompt').map((r) => r.mode), ranOn: requests.filter((r) => r.method === 'session/prompt').map((r) => `${r.model}/${r.effort}`), launches: pids.length, alive: alive.length, orphans, savedFiles, taskkills, error })}\n`,
 )
 process.exit(0)

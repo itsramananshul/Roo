@@ -15,6 +15,7 @@ import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
 import { SessionStore } from '../../src/agent/session-store'
 import { ChatService } from '../../src/api/services/chat-service'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
+import { appCallTiming } from '../../src/lib/slow-app-calls'
 
 const isolated =
   typeof aiSdkAgentModule.createAgentPrepareStep === 'function' &&
@@ -456,6 +457,35 @@ describe.skipIf(!isolated)('a custom MCP server missing from a chat', () => {
 })
 
 describe.skipIf(!isolated)('a custom MCP server that stops working', () => {
+  it('reports back on a call without an answer, and does not repeat it', async () => {
+    const { checkInMs } = appCallTiming
+    appCallTiming.checkInMs = 50
+    cleanups.push(() => {
+      appCallTiming.checkInMs = checkInMs
+    })
+    let calls = 0
+    let answerNow = () => {}
+    const isAsked = new Promise<void>((resolve) => {
+      answerNow = resolve
+    })
+    const answer = mcpServer(['send_note'], () => {
+      calls++
+    })
+    const server = serve(async (request) => {
+      const isCall = (await request.clone().text()).includes('tools/call')
+      const response = await answer(request)
+      if (isCall) await isAsked
+      return response
+    })
+    const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+    expect((await chat.send('CALL send_note')).prompt).toContain(
+      'No answer from the app yet',
+    )
+    answerNow()
+    expect((await chat.send('CALL send_note')).prompt).toContain('done')
+    expect(calls).toBe(1)
+  }, 15_000)
+
   it('does not hold up a chat that closes its connection', async () => {
     let asleep = false
     const answer = mcpServer(['find_note'])

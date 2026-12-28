@@ -416,7 +416,7 @@ describe('ConversationPanelBroker', () => {
       ...createFixture().deps,
       streamStallMs: 40,
       wait: async () => {},
-      fetch: async (_url, init) => {
+      fetchStream: async (_url, init) => {
         fetches += 1
         // Connected, then nothing ever arrives (a half-open socket).
         const body = new ReadableStream<Uint8Array>({
@@ -454,7 +454,7 @@ describe('ConversationPanelBroker', () => {
         // A page that cannot be told must not end the stream.
         if (loadedAt.length === 1) throw new Error('storage is gone')
       },
-      fetch: async () => {
+      fetchStream: async () => {
         const messages = revisions[connection++]
         const number = connection
         if (!messages) return new Promise<Response>(() => {})
@@ -546,6 +546,7 @@ function createFixture(options: FixtureOptions = {}) {
       fetchCalls.push({ url, method: init.method, body: init.body })
       return new Response()
     },
+    fetchStream: async () => new Response(),
     getTab: async (tabId) => ({ id: tabId, windowId: 1 }),
     openPanel: async (target) => {
       openPanelCalls += 1
@@ -1601,7 +1602,46 @@ describe('ConversationPanelBroker panel following', () => {
   })
 })
 
+describe('ConversationPanelBroker telling the server of a closed tab', () => {
+  it('names the chat the tab showed, and that its panel has moved on', async () => {
+    const f = interactiveFixture()
+    f.tabs = [tab(10, { url: 'http://site/a', active: true })]
+    f.selections['11'] = 'private'
+    f.local.open['11'] = { conversationId: 'private' }
+
+    await f.broker.removeTab(11, 1, true)
+    expect(f.closedTabs).toEqual([{ closed: ['private'], shown: ['private'] }])
+
+    // The last tab of the window: nothing shows the chat any more.
+    f.tabs = [tab(30, { url: 'http://site/b', active: true, windowId: 2 })]
+    f.selections['30'] = 'normal'
+    await f.broker.removeTab(10, 1, true)
+    expect(f.closedTabs.at(-1)).toEqual({
+      closed: ['private'],
+      shown: ['normal'],
+    })
+  })
+
+  it('counts a tab the chat worked in, a home page and an unread tab list', async () => {
+    const f = interactiveFixture()
+    f.tabs = [
+      tab(12, { url: 'http://site/b' }),
+      tab(13, { url: 'chrome://newtab/?conversationId=at-home' }),
+    ]
+    f.local.worked = { '12': 'worked', '14': 'gone' }
+    await f.broker.removeTab(11, 1)
+    expect(f.closedTabs.at(-1)?.shown.toSorted()).toEqual(['at-home', 'worked'])
+
+    f.failTabList = true
+    await f.broker.removeTab(15, 1)
+    expect(f.closedTabs.at(-1)?.shown.toSorted()).toEqual(['gone', 'worked'])
+  })
+})
+
 interface InteractiveFixture {
+  /** What the server was told of each closed tab. */
+  closedTabs: Array<{ closed: string[]; shown: string[] }>
+  failTabList: boolean
   tabs: Array<{
     id: number
     windowId: number
@@ -1647,6 +1687,8 @@ function tab(
 
 function interactiveFixture(): InteractiveFixture {
   const state: InteractiveFixture = {
+    closedTabs: [],
+    failTabList: false,
     tabs: [tab(10, { url: 'http://site/a', active: true })],
     selections: {},
     local: {
@@ -1670,13 +1712,21 @@ function interactiveFixture(): InteractiveFixture {
   const views: ConversationPanelViews = {}
   const deps: ConversationPanelBrokerDeps = {
     resolveServerUrl: async () => 'http://127.0.0.1:9000',
-    fetch: async () => new Response(),
+    fetch: async (_url, init) => {
+      if (init.method === 'DELETE')
+        state.closedTabs.push(JSON.parse(String(init.body)))
+      return new Response()
+    },
+    fetchStream: async () => new Response(),
     getTab: async (tabId) => {
       const found = state.tabs.find((t) => t.id === tabId)
       if (!found) throw new Error(`no tab ${tabId}`)
       return found
     },
-    listTabs: async () => state.tabs.map((t) => ({ ...t })),
+    listTabs: async () => {
+      if (state.failTabList) throw new Error('no tabs')
+      return state.tabs.map((t) => ({ ...t }))
+    },
     isPanelOpen: async (tabId) => state.panelOpen.get(tabId) ?? false,
     readSelections: async () => ({ ...state.selections }),
     readLocalState: async () => structuredClone(state.local),

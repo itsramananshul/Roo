@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import {
   connected,
+  holdReply,
   mountSession,
   resetServer,
   server,
@@ -47,5 +48,35 @@ it('sends a held new tab message with the tab that was active when sent', async 
     id: HOME_TAB.id,
     url: HOME_TAB.url,
   })
+  await chat.unmount()
+})
+
+it('says which tab a message typed during a run was sent from', async () => {
+  let active: chrome.tabs.Tab = HOME_TAB
+  chrome.tabs.query = (async () => [active]) as typeof chrome.tabs.query
+  server.answer = holdReply
+  const chat = await mountSession({ origin: 'newtab' })
+  await chat.run((session) => session.sendMessage({ text: 'check this' }))
+
+  await chat.run((session) => {
+    session.steerMessage({ text: 'and this' })
+    // The user goes to another tab right after.
+    active = BANK_TAB
+  })
+  await chat.settle()
+  expect(server.steered).toEqual(['and this'])
+  expect(server.steeredFrom[0]).toMatchObject({
+    windowId: 1,
+    activeTab: { id: HOME_TAB.id, url: HOME_TAB.url },
+  })
+
+  // A tab that can't be read does not cost the user their message.
+  chrome.tabs.query = async () => {
+    throw new Error('no tab')
+  }
+  await chat.run((session) => session.steerMessage({ text: 'and that' }))
+  await chat.settle()
+  expect(server.steered).toEqual(['and this', 'and that'])
+  expect(server.steeredFrom[1]).toBeUndefined()
   await chat.unmount()
 })

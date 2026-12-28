@@ -92,6 +92,9 @@ function fixture() {
   /** The agent ends its turn; a run without another turn is over then. */
   const endTurn = async () => {
     const controller = controllers.at(-1)
+    controller?.enqueue({ type: 'text-start', id: 'reply' })
+    controller?.enqueue({ type: 'text-delta', id: 'reply', delta: 'Done' })
+    controller?.enqueue({ type: 'text-end', id: 'reply' })
     controller?.enqueue({ type: 'finish', finishReason: 'stop' })
     controller?.close()
     await Bun.sleep(5)

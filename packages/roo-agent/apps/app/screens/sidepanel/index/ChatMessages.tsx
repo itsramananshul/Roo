@@ -22,7 +22,6 @@ import {
   isGoalContinuedMessage,
   isRunAbandonedMessage,
   isRunResumedMessage,
-  isTriedAgainMessage,
   isTurnContinuedMessage,
   resumedRequestOf,
 } from '@/modules/chat/run-resume'
@@ -32,7 +31,6 @@ import { BranchedFromLink } from './BranchedFromLink'
 import { ChatMessageActions } from './ChatMessageActions'
 import { ConnectAppCard } from './ConnectAppCard'
 import { getMessageSegments } from './getMessageSegments'
-import { JtbdPopup } from './JtbdPopup'
 import { UserMessageActions } from './MessageBranchActions'
 import {
   LOCAL_FILE_MARKDOWN_COMPONENTS,
@@ -48,20 +46,12 @@ export interface ChatMessagesProps {
   messages: UIMessage[]
   status: 'streaming' | 'submitted' | 'ready' | 'error'
   getActionForMessage?: (message: UIMessage) => ChatAction | undefined
-  showJtbdPopup: boolean
-  showDontShowAgain: boolean
-  onTakeSurvey: (opts?: { dontShowAgain?: boolean }) => void
-  onDismissJtbdPopup: (dontShowAgain: boolean) => void
 }
 
 export const ChatMessages: FC<ChatMessagesProps> = ({
   messages,
   status,
   getActionForMessage,
-  showJtbdPopup,
-  showDontShowAgain,
-  onTakeSurvey,
-  onDismissJtbdPopup,
 }) => {
   const isStreaming = status === 'streaming' || status === 'submitted'
   const { conversationId, ownSends } = useChatSessionContext()
@@ -101,13 +91,6 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
             )
           })}
           <SteerQueueBubbles />
-          {showJtbdPopup && (
-            <JtbdPopup
-              onTakeSurvey={onTakeSurvey}
-              onDismiss={onDismissJtbdPopup}
-              showDontShowAgain={showDontShowAgain}
-            />
-          )}
         </ConversationContent>
         <ConversationScrollButton />
       </Conversation>
@@ -209,9 +192,7 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
         className="flex items-center justify-center gap-1.5 py-1 text-[11px] text-muted-foreground"
       >
         <RotateCcw className="h-3 w-3" />
-        {isTriedAgainMessage(message)
-          ? 'Continued from where it stopped.'
-          : 'Continued after a temporary model provider error.'}
+        Continued from where it stopped.
       </div>
     )
   }

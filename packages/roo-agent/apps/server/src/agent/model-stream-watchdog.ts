@@ -19,13 +19,29 @@ export const MODEL_STREAM_STALL_MS = 10 * 60_000
 export const MODEL_STREAM_SILENT_RETRIES = 2
 
 /**
+ * A clock that stood still for longer than this means the computer slept (or
+ * the whole server did), and the provider has most likely hung up meanwhile.
+ */
+export const SLEEP_GAP_MS = 30_000
+
+/** Replaced in tests, so that the computer sleeps when they say so. */
+export interface WatchdogClock {
+  now(): number
+  checkEveryMs: number
+}
+
+const systemClock: WatchdogClock = { now: Date.now, checkEveryMs: 2_000 }
+
+/**
  * The error a reply that stalls midway ends with. Its wording says "timed out"
  * so the turn chain treats it as transient and resumes the reply.
  */
 export class ModelStreamStallError extends Error {
-  constructor(stallMs: number) {
+  constructor(silence: Silence, stallMs: number) {
     super(
-      `The model request timed out: the provider sent nothing for ${spanOf(stallMs)}.`,
+      silence === SLEPT
+        ? 'The model request timed out: the computer was asleep.'
+        : `The model request timed out: the provider sent nothing for ${spanOf(stallMs)}.`,
     )
     this.name = 'ModelStreamStallError'
   }
@@ -66,6 +82,7 @@ function spanOf(ms: number): string {
 interface WatchdogOptions {
   stallMs?: number
   retries?: number
+  clock?: WatchdogClock
 }
 
 type StreamPart = LanguageModelV4StreamPart
@@ -84,16 +101,20 @@ const PREAMBLE = new Set<StreamPart['type']>([
  * ModelStreamSilentError. After output the stream ends with a
  * ModelStreamStallError, which the turn chain resumes. Stop (the caller's abort
  * signal) is never delayed.
+ *
+ * After the computer slept a silent request is given up at once instead, and
+ * that does not count as one of its retries.
  */
 export function modelStreamWatchdog(
   options: WatchdogOptions = {},
 ): LanguageModelV4Middleware {
   const stallMs = options.stallMs ?? MODEL_STREAM_STALL_MS
   const retries = options.retries ?? MODEL_STREAM_SILENT_RETRIES
+  const clock = options.clock ?? systemClock
   return {
     specificationVersion: 'v4',
     wrapStream: ({ params, model }) =>
-      watchStream(model, params, stallMs, retries),
+      watchStream(model, params, stallMs, retries, clock),
   }
 }
 
@@ -108,25 +129,26 @@ async function watchStream(
   params: LanguageModelV4CallOptions,
   stallMs: number,
   retries: number,
+  clock: WatchdogClock,
 ): Promise<LanguageModelV4StreamResult> {
   const outer = params.abortSignal
   let retried = 0
 
-  // Opens one request; undefined when it stalled before the response came.
-  const open = async (): Promise<Attempt | undefined> => {
+  // Opens one request, or says why no response came.
+  const open = async (): Promise<Attempt | Silence> => {
     const stop = new AbortController()
     const abortSignal = outer
       ? AbortSignal.any([outer, stop.signal])
       : stop.signal
     const pending = Promise.resolve(model.doStream({ ...params, abortSignal }))
-    const result = await within(pending, stallMs)
-    if (result === STALLED) {
-      stop.abort(new ModelStreamStallError(stallMs))
+    const result = await within(pending, stallMs, clock)
+    if (isSilence(result)) {
+      stop.abort(new ModelStreamStallError(result, stallMs))
       pending.then(
         (late) => late.stream.cancel().catch(() => undefined),
         () => undefined,
       )
-      return undefined
+      return result
     }
     return { result, reader: result.stream.getReader(), stop }
   }
@@ -135,8 +157,9 @@ async function watchStream(
   const openWithRetries = async (): Promise<Attempt> => {
     for (;;) {
       const attempt = await open()
-      if (attempt) return attempt
+      if (!isSilence(attempt)) return attempt
       outer?.throwIfAborted()
+      if (attempt === SLEPT) continue
       if (retried >= retries) {
         throw new ModelStreamSilentError(stallMs, retried + 1)
       }
@@ -154,23 +177,25 @@ async function watchStream(
   // false when the stream has been ended instead.
   const recover = async (
     controller: ReadableStreamDefaultController<StreamPart>,
+    silence: Silence,
   ): Promise<boolean> => {
-    current.stop.abort(new ModelStreamStallError(stallMs))
+    current.stop.abort(new ModelStreamStallError(silence, stallMs))
     current.reader.cancel().catch(() => undefined)
     if (outer?.aborted) {
       controller.error(outer.reason)
       return false
     }
-    if (produced || retried >= retries) {
-      fail(
-        controller,
-        produced
-          ? new ModelStreamStallError(stallMs)
-          : new ModelStreamSilentError(stallMs, retried + 1),
-      )
+    if (produced) {
+      fail(controller, new ModelStreamStallError(silence, stallMs))
       return false
     }
-    retried++
+    if (silence === STALLED) {
+      if (retried >= retries) {
+        fail(controller, new ModelStreamSilentError(stallMs, retried + 1))
+        return false
+      }
+      retried++
+    }
     try {
       current = await openWithRetries()
       finished = false
@@ -185,9 +210,9 @@ async function watchStream(
   const stream = new ReadableStream<StreamPart>({
     async pull(controller) {
       for (;;) {
-        let next: Awaited<ReturnType<Reader['read']>> | typeof STALLED
+        let next: Awaited<ReturnType<Reader['read']>> | Silence
         try {
-          next = await within(current.reader.read(), stallMs)
+          next = await within(current.reader.read(), stallMs, clock)
         } catch (error) {
           if (outer?.aborted) throw error
           // The connection broke. A stream that errors ends the reply without
@@ -195,8 +220,8 @@ async function watchStream(
           fail(controller, error)
           return
         }
-        if (next === STALLED) {
-          if (await recover(controller)) continue
+        if (isSilence(next)) {
+          if (await recover(controller, next)) continue
           return
         }
         if (next.done) {
@@ -254,12 +279,43 @@ function fail(
 }
 
 const STALLED = Symbol('stalled')
+const SLEPT = Symbol('slept')
+type Silence = typeof STALLED | typeof SLEPT
 
-/** `work`, or STALLED if it has not settled within `ms`. */
-function within<T>(work: Promise<T>, ms: number): Promise<T | typeof STALLED> {
+function isSilence(value: unknown): value is Silence {
+  return value === STALLED || value === SLEPT
+}
+
+/**
+ * `work`, or STALLED if it has not settled within `ms`, or SLEPT if the
+ * computer slept meanwhile. A connection that survived the sleep has until the
+ * next check to deliver.
+ */
+function within<T>(
+  work: Promise<T>,
+  ms: number,
+  { now, checkEveryMs }: WatchdogClock,
+): Promise<T | Silence> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const stalled = new Promise<typeof STALLED>((resolve) => {
-    timer = setTimeout(() => resolve(STALLED), ms)
+  let checks: ReturnType<typeof setInterval> | undefined
+  const silent = new Promise<Silence>((resolve) => {
+    let last = now()
+    let slept = false
+    const check = () => {
+      const time = now()
+      if (slept) resolve(SLEPT)
+      else slept = time - last > checkEveryMs + SLEEP_GAP_MS
+      last = time
+    }
+    checks = setInterval(check, checkEveryMs)
+    timer = setTimeout(() => {
+      check()
+      // A timer that ran on during the sleep says nothing about the provider.
+      if (!slept) resolve(STALLED)
+    }, ms)
   })
-  return Promise.race([work, stalled]).finally(() => clearTimeout(timer))
+  return Promise.race([work, silent]).finally(() => {
+    clearTimeout(timer)
+    clearInterval(checks)
+  })
 }

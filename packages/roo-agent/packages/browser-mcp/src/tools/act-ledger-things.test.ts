@@ -628,3 +628,242 @@ describe('typing text that ends with a line end', () => {
     ).toBe('refused')
   })
 })
+
+describe('one open mail after the other, with the same bar above it', () => {
+  const MAIL = 'https://mail.example/mail/u/0/'
+  const hidden = (label: string) =>
+    `<div class="bar" style="display:none"><div role="button" aria-label="${label}">x</div></div>`
+  const view = (
+    label: string,
+    subject: string,
+    text: string,
+    { extra = '', bars = '' } = {},
+  ) =>
+    `<div role="navigation"><span>Inbox</span></div>${bars}<div role="main"><div class="bar"><div role="button" aria-label="${label}" data-ref="b">x</div></div>${extra}<h2>${subject}</h2><span>shop@example.com</span><p>${text}</p></div>`
+
+  function reader() {
+    const fake = createFakeBrowser({ [MAIL]: '<html><body></body></html>' })
+    const page = fake.open(MAIL)
+    const ledger = new MemoryActionLedger()
+    let answer = ''
+    const click = async (repeat = false) => {
+      const before = fake.inputCalls.length
+      const result = await executeTool(
+        act,
+        { page, diff: 'none', kind: 'click', ref: 'b', repeat },
+        { session: fake.session, actionLedger: ledger },
+      )
+      answer = result.content
+        .map((item) => ('text' in item ? item.text : ''))
+        .join('')
+      return fake.inputCalls.length > before ? 'ran' : 'refused'
+    }
+    const show = (address: string, html: string) => {
+      const shown = fake.pages.get(page)
+      if (!shown) throw new Error('no page')
+      shown.url = MAIL + address
+      shown.document.body.innerHTML = html
+    }
+    return { click, show, ledger, answer: () => answer }
+  }
+
+  for (const label of ['Delete', 'Reply', 'Löschen', '删除']) {
+    it(`"${label}" runs for each mail, once`, async () => {
+      const t = reader()
+      const mail = (n: number) =>
+        t.show(
+          `#inbox/FMfcgzQXkLpR${n}`,
+          view(label, 'Your receipt', `Paid on day ${n}`),
+        )
+      for (const n of [1, 2, 3, 4, 5]) {
+        mail(n)
+        expect(await t.click()).toBe('ran')
+        expect(await t.click()).toBe('refused')
+      }
+      for (const n of [1, 3, 5]) {
+        mail(n)
+        expect(await t.click()).toBe('refused')
+      }
+    })
+  }
+
+  it('goes by number in the address, or by the heading when the address stays', async () => {
+    const t = reader()
+    for (const n of [1, 2, 3]) {
+      t.show(
+        `?_uid=${n}&_mbox=INBOX&_action=show`,
+        view('Delete', 'Same', `Text ${n}`),
+      )
+      expect(await t.click()).toBe('ran')
+      expect(await t.click()).toBe('refused')
+    }
+    const still = reader()
+    for (const n of [1, 2, 3]) {
+      still.show('', view('Delete', `Offer number ${n}`, `Text ${n}`))
+      expect(await still.click()).toBe('ran')
+      expect(await still.click()).toBe('refused')
+    }
+  })
+
+  it('is not misled by a hidden bar of the list behind the mail', async () => {
+    const t = reader()
+    for (const n of [1, 2, 3]) {
+      t.show(
+        `#inbox/18c5f2a9${n}`,
+        view('Delete', 'Same', `Text ${n}`, { bars: hidden('Delete') }),
+      )
+      expect(await t.click()).toBe('ran')
+      expect(await t.click()).toBe('refused')
+    }
+  })
+
+  it('refuses the same mail with a message, a new time or another folder', async () => {
+    const t = reader()
+    t.show('#inbox/18c5f2a91', view('Delete', 'Hello', '1 min ago'))
+    expect(await t.click()).toBe('ran')
+    for (const [address, html] of [
+      ['#inbox/18c5f2a91', view('Delete', 'Hello', '2 min ago')],
+      ['#all/18c5f2a91', view('Delete', 'Hello', '2 min ago')],
+      ['#inbox/18c5f2a91?tab=2', view('Delete', 'Hello', '3 min ago')],
+      ['#inbox/18c5f2a91', view('Delete', 'Could not delete: Hello', 'Again')],
+      [
+        '#inbox/18c5f2a92',
+        view('Delete', 'Hello', '1 min ago', { extra: '<p>Failed</p>' }),
+      ],
+    ] as const) {
+      t.show(address, html)
+      expect(await t.click()).toBe('refused')
+    }
+  })
+
+  it('refuses while the first time is not confirmed', async () => {
+    for (const status of ['started', 'unknown'] as const) {
+      const t = reader()
+      t.show('#inbox/18c5f2a91', view('Delete', 'One', 'Text 1'))
+      expect(await t.click()).toBe('ran')
+      const [note] = t.ledger.entries()
+      if (!note) throw new Error('expected a note')
+      if (status === 'unknown') {
+        await t.ledger.settle(note.callerId, note.key, 'unknown')
+      } else {
+        await t.ledger.start(note)
+      }
+      t.show('#inbox/18c5f2a92', view('Delete', 'Two', 'Text 2'))
+      expect(await t.click()).toBe('refused')
+    }
+  })
+
+  it('goes on by itself after the agent checked an unconfirmed first time', async () => {
+    const t = reader()
+    const mail = (n: number) =>
+      t.show(`#inbox/18c5f2a9${n}`, view('Delete', `M ${n}`, `Text ${n}`))
+    mail(1)
+    await t.click()
+    const [note] = t.ledger.entries()
+    if (!note) throw new Error('expected a note')
+    await t.ledger.settle(note.callerId, note.key, 'unknown')
+    mail(2)
+    expect(await t.click()).toBe('refused')
+    expect(await t.click(true)).toBe('ran')
+    mail(3)
+    expect(await t.click()).toBe('ran')
+    mail(1)
+    expect(await t.click()).toBe('refused')
+  })
+
+  it('never orders, pays or confirms again because the address or the text changed', async () => {
+    for (const label of [
+      'Pay now',
+      'Place order',
+      'Confirm',
+      'Submit',
+      'Delete order',
+      'Transfer',
+    ]) {
+      const t = reader()
+      t.show('#order/10025/pay', view(label, 'Order 10025', 'Total $20'))
+      expect(await t.click()).toBe('ran')
+      // A slow answer, then the same button once more.
+      expect(await t.click()).toBe('refused')
+      for (const address of ['#order/10025/review', '#step2', '#ref/99887']) {
+        t.show(address, view(label, 'Order 10025', 'Total $20'))
+        expect(await t.click()).toBe('refused')
+        t.show(address, view(label, 'Something went wrong', 'Try again'))
+        expect(await t.click()).toBe('refused')
+      }
+    }
+  })
+
+  it('refuses a delete when only the # changed while the same thing is open', async () => {
+    const t = reader()
+    t.show('#order/10025/details', view('Delete', 'Order 10025', 'Shoes'))
+    expect(await t.click()).toBe('ran')
+    for (const [address, text] of [
+      ['#order/10025/history', 'Bought on Monday'],
+      ['#tab2', 'Bought on Monday'],
+      ['#page/2', 'Bought on Monday'],
+      ['', 'Bought on Monday'],
+      ['#ref/99887766', 'Shoes'],
+    ] as const) {
+      t.show(address, view('Delete', 'Order 10025', text))
+      expect(await t.click()).toBe('refused')
+    }
+  })
+
+  it('names the way on when it may be another thing', async () => {
+    const t = reader()
+    t.show('', view('Confirm', 'Step 1', 'Text 1'))
+    expect(await t.click()).toBe('ran')
+    t.show('', view('Confirm', 'Step 2', 'Text 2'))
+    expect(await t.click()).toBe('refused')
+    expect(t.answer()).toContain(
+      'If this is another thing (the next mail, the next step), call act again with repeat: true.',
+    )
+    const pay = reader()
+    pay.show('', view('Pay now', 'Order', 'Total $20'))
+    await pay.click()
+    await pay.click()
+    expect(pay.answer()).not.toContain('another thing')
+  })
+})
+
+describe('a box that asks the same about every mail', () => {
+  const mail = (name: string) =>
+    `<main><h1>${name}</h1><p>Text of ${name}</p><button data-ref="open">Delete</button></main>`
+  const boxes: Record<string, string> = {
+    'a dialog with its own words':
+      '<div role="dialog"><p>Are you sure?</p><button data-ref="yes">Yes, delete it</button></div>',
+    'a dialog with the same word':
+      '<div role="dialog"><p>Are you sure?</p><button data-ref="yes">Delete</button></div>',
+    'a dialog that says Confirm':
+      '<div role="dialog"><p>Delete this mail?</p><button data-ref="yes">Confirm</button></div>',
+    'a box that is no dialog':
+      '<div class="box"><p>Are you sure?</p><button data-ref="yes">Yes, delete it</button></div>',
+  }
+  for (const [name, box] of Object.entries(boxes)) {
+    it(`deletes three mails, each one once: ${name}`, async () => {
+      const t = open(mail('First'))
+      for (const subject of ['First', 'Second', 'Third']) {
+        t.show(mail(subject))
+        expect(await t.click('open')).toBe('ran')
+        t.show(mail(subject) + box)
+        expect(await t.click('yes')).toBe('ran')
+        expect(await t.click('yes')).toBe('refused')
+      }
+      // The same mail again is still a repeat.
+      t.show(mail('Third'))
+      expect(await t.click('open')).toBe('refused')
+    })
+  }
+
+  it('does not order again because something was deleted in between', async () => {
+    const order =
+      '<div role="dialog"><p>Place this order? You can remove items first.</p><button data-ref="yes">Confirm</button></div>'
+    const t = open(order)
+    expect(await t.click('yes')).toBe('ran')
+    t.show(mail('First'))
+    expect(await t.click('open')).toBe('ran')
+    t.show(order)
+    expect(await t.click('yes')).toBe('refused')
+  })
+})

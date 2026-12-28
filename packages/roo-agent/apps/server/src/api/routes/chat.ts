@@ -47,6 +47,7 @@ import {
   WarmChatRequestSchema,
 } from '../types'
 import { isTrustedAppRequest } from '../utils/request-auth'
+import { resolveBrowserContextPageIds } from '../utils/resolve-browser-context-page-ids'
 import { ConversationIdParamSchema } from '../utils/validation'
 
 const WorkerQuerySchema = z.object({
@@ -236,7 +237,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
       agentIds: service.runningAgentIds(),
     })
   })
-  app.delete('/panels/:tabId', (c) => {
+  app.delete('/panels/:tabId', async (c) => {
     if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
     const tabId = Number(c.req.param('tabId'))
     if (!Number.isInteger(tabId) || tabId < 0)
@@ -244,7 +245,13 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     // `scope=panel`: the panel moved to another conversation, but the tab is
     // still open and a run may still be working in it. Otherwise the tab closed.
     if (c.req.query('scope') === 'panel') service.releasePanelTab(tabId)
-    else service.removePanelTab(tabId)
+    else {
+      const chats = ClosedTabChatsSchema.safeParse(
+        await c.req.json().catch(() => undefined),
+      )
+      // Not awaited: an agent that is still at work takes a moment to end.
+      void service.removePanelTab(tabId, chats.data)
+    }
     return c.json({ success: true })
   })
   app.post(
@@ -369,8 +376,16 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     async (c) => {
       const { conversationId } = c.req.valid('param')
       if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
-      const { message, id, now } = c.req.valid('json')
-      const steer = conversationRuns.enqueueSteer(conversationId, message, id)
+      const { message, id, now, browserContext } = c.req.valid('json')
+      const steer = conversationRuns.enqueueSteer(
+        conversationId,
+        message,
+        id,
+        // Without its page id the agent still learns the tab's address.
+        await resolveBrowserContextPageIds(deps.browser, browserContext).catch(
+          () => browserContext,
+        ),
+      )
       // An agent waiting for an answer reads no messages, so one written now
       // would lie there until the card is answered as well. It takes the
       // place of the question instead.
@@ -564,6 +579,12 @@ const SteerParamSchema = ConversationIdParamSchema.extend({
 
 const EditSteerSchema = z.object({
   text: z.string().trim().min(1),
+})
+
+/** The chats a closed tab showed, and those another open tab still shows. */
+const ClosedTabChatsSchema = z.object({
+  closed: z.array(z.string()),
+  shown: z.array(z.string()),
 })
 
 const ReplacePanelTabSchema = z.object({

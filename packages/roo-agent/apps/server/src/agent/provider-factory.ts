@@ -290,12 +290,11 @@ export async function createLanguageModel(
     ...normalizeProviderAddress(config),
     headers: resolveProviderHeaders(config.headers, config.conversationId),
   })(config.model) as LanguageModel
-  const { temperature, reasoningEffort } = config
   return {
-    model:
-      temperature === undefined && !reasoningEffort
-        ? rawModel
-        : withOptionalSettings(rawModel as LanguageModelV4, temperature),
+    model: withOptionalSettings(
+      rawModel as LanguageModelV4,
+      config.temperature,
+    ),
   }
 }
 
@@ -315,20 +314,30 @@ const OPTIONAL_SETTINGS: OptionalSetting[] = [
     leaveOut: (params) => ({ ...params, temperature: undefined }),
   },
   {
+    // Some providers get it as their own option, some as the general setting.
     isSent: (params) =>
+      params.reasoning !== undefined ||
       Object.values(params.providerOptions ?? {}).some(
-        (options) => options.reasoningEffort !== undefined,
+        (options) =>
+          options.reasoningEffort !== undefined ||
+          options.reasoning !== undefined,
       ),
-    name: /reasoning[._ ]?effort|['"`]reasoning['"`]/i,
+    name: /reasoning[._ ]?effort|['"`]reasoning['"`]|reasoning is not supported|(?:not support|unsupported)[^.]{0,20}thinking|thinking[^.]{0,20}not supported/i,
     // Without forceReasoning too, or an OpenAI model behind a gateway would
     // still be asked for a reasoning summary.
     leaveOut: (params) => ({
       ...params,
+      reasoning: undefined,
       providerOptions: Object.fromEntries(
         Object.entries(params.providerOptions ?? {}).map(
           ([
             provider,
-            { reasoningEffort: _, forceReasoning: __, ...options },
+            {
+              reasoningEffort: _,
+              forceReasoning: __,
+              reasoning: ___,
+              ...options
+            },
           ]) => [provider, options],
         ),
       ),
