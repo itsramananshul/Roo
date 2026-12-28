@@ -1100,6 +1100,45 @@ describe('status — plan', () => {
     expect(deltas).toEqual(['[Plan] first plan', '[Plan] revised plan'])
   })
 
+  test('shows the whole task list with ticks from entries', () => {
+    const t = newTranslator()
+    const parts = feed(t, [
+      status({
+        tag: 'plan',
+        text: 'Step 1',
+        entries: [
+          { content: 'Step 1', status: 'completed' },
+          { content: 'Step 2', status: 'in_progress' },
+          { content: 'Step 3', status: 'pending' },
+        ],
+      }),
+    ])
+    expect(parts).toEqual([
+      { type: 'reasoning-start', id: 'id-1' },
+      {
+        type: 'reasoning-delta',
+        id: 'id-1',
+        delta: '[Plan]\n✓ Step 1\n→ Step 2\n○ Step 3',
+      },
+      { type: 'reasoning-end', id: 'id-1' },
+    ])
+  })
+
+  test('repeats the same plan only when it changes, and notes clearing once', () => {
+    const t = newTranslator()
+    const entries = [{ content: 'Step 1', status: 'pending' as const }]
+    const parts = feed(t, [
+      status({ tag: 'plan', text: 'Step 1', entries }),
+      status({ tag: 'plan', text: 'Step 1', entries }),
+      status({ tag: 'plan', text: 'updated', entries: [] }),
+      status({ tag: 'plan', text: 'updated', entries: [] }),
+    ])
+    const deltas = parts
+      .filter((p) => p.type === 'reasoning-delta')
+      .map((p) => p.delta)
+    expect(deltas).toEqual(['[Plan]\n○ Step 1', '[Plan] No tasks.'])
+  })
+
   test('plan does not advance currentBlock state, so a follow-up text opens its own text block', () => {
     const t = newTranslator()
     const parts = feed(t, [
