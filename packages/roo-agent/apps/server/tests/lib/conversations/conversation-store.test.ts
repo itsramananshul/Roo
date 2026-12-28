@@ -32,6 +32,27 @@ describe('DbConversationStore', () => {
     expect(await store.get('00000000-0000-4000-8000-0000000000ff')).toBeNull()
   })
 
+  test('knows when a branch still names the files of its source', async () => {
+    const store = createStore()
+    const chat = (id: string, text: string) =>
+      store.save({
+        id,
+        messages: [userMessage('u1', 'go'), assistantMessage('a1', text)],
+        targetType: 'browseros',
+      })
+    const plain = '00000000-0000-4000-8000-0000000000aa'
+    await chat(CONVERSATION_ID, `Wrote /data/sandbox/${CONVERSATION_ID}/a.txt`)
+    await chat(plain, 'Nothing written')
+    expect(await store.isNamedByBranch(CONVERSATION_ID)).toBe(false)
+
+    for (const id of [CONVERSATION_ID, plain])
+      expect(
+        await store.fork({ sourceId: id, messageId: 'a1', mode: 'through' }),
+      ).toMatchObject({ ok: true })
+    expect(await store.isNamedByBranch(CONVERSATION_ID)).toBe(true)
+    expect(await store.isNamedByBranch(plain)).toBe(false)
+  })
+
   describe('a save that leaves out saved messages', () => {
     const saved = [
       userMessage('u1', 'one'),

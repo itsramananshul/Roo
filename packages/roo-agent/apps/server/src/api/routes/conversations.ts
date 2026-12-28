@@ -16,6 +16,7 @@ import {
   DbConversationStore,
 } from '../../lib/conversations/conversation-store'
 import { logger } from '../../lib/logger'
+import { removeSandboxWorkspace } from '../../tools/sandbox/workspace'
 import type { Env } from '../types'
 import { ConversationIdParamSchema } from '../utils/validation'
 
@@ -28,7 +29,8 @@ type ConversationRouteStore = Pick<
   | 'pin'
   | 'fork'
   | 'searchHistory'
->
+> &
+  Partial<Pick<ConversationStore, 'isNamedByBranch'>>
 
 const MAX_SEARCH_CHARS = 200
 
@@ -93,6 +95,22 @@ type ConversationJson = Omit<ConversationDetail, 'messages'> & {
 const asJson = (conversation: ConversationDetail): ConversationJson =>
   conversation
 
+/** A branch shows the files its source made, so those stay with the branch. */
+async function removeScratchFiles(
+  store: ConversationRouteStore,
+  conversationId: string,
+): Promise<void> {
+  try {
+    if (await store.isNamedByBranch?.(conversationId)) return
+    await removeSandboxWorkspace(conversationId)
+  } catch (error) {
+    logger.warn('Failed to remove the scratch files of a deleted chat', {
+      conversationId,
+      ...agentErrorLog(error),
+    })
+  }
+}
+
 export function createConversationRoutes(
   options: {
     store?: ConversationRouteStore
@@ -152,9 +170,11 @@ export function createConversationRoutes(
       zValidator('param', ConversationIdParamSchema),
       async (c) => {
         const { conversationId } = c.req.valid('param')
+        let ended = true
         try {
           await options.beforeDelete?.(conversationId)
         } catch (error) {
+          ended = false
           // The row still goes: a run of a deleted conversation is never
           // resumed (ChatService.resumeInterruptedRuns).
           logger.warn('Failed to stop the run of a deleted conversation', {
@@ -164,6 +184,8 @@ export function createConversationRoutes(
         }
         const deleted = await store.delete(conversationId)
         if (!deleted) return c.json({ error: 'Unknown conversation' }, 404)
+        // Only now that the chat is gone, and not under a run still at work.
+        if (ended) await removeScratchFiles(store, conversationId)
         return c.json({ success: true })
       },
     )
