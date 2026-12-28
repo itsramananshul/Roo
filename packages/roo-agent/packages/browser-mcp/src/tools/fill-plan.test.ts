@@ -1511,3 +1511,33 @@ it('takes the family name first from a name in East Asian script', () => {
     given: 'Taro',
   })
 })
+
+describe('loose word matches', () => {
+  it('keeps one-word matches below the default fill limit', () => {
+    const plan = buildFillPlan(
+      [
+        field({ id: 'f1', label: 'Visa status' }),
+        field({ id: 'f2', label: 'Previous salary' }),
+        field({ id: 'f3', label: 'Expected salary' }),
+        field({ id: 'f4', label: 'Year of graduation' }),
+      ],
+      factsFromData({
+        status: 'Single',
+        salary: '50000',
+        graduation: 'BSc Leeds',
+      }),
+    )
+    expect(
+      plan.entries.map((entry) => ({
+        field: entry.field,
+        value: entry.value,
+        confidence: entry.confidence,
+      })),
+    ).toEqual([
+      { field: 'f1', value: 'Single', confidence: 0.5 },
+      { field: 'f2', value: '50000', confidence: 0.5 },
+      { field: 'f3', value: '50000', confidence: 0.5 },
+      { field: 'f4', value: 'BSc Leeds', confidence: 0.5 },
+    ])
+  })
+})

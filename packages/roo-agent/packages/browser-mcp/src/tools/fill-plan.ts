@@ -1093,7 +1093,7 @@ function findFact(
       words.every((word) => label.includes(` ${word} `))
     )
   })
-  return loose && { fact: loose, confidence: 0.6 }
+  return loose && { fact: loose, confidence: 0.5 }
 }
 
 type EntryBase = Pick<
