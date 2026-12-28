@@ -42,6 +42,9 @@ export function providerRowToLlmConfig(
     model: row.modelId ?? undefined,
     apiKey: row.apiKey ?? undefined,
     baseUrl: row.baseUrl ?? undefined,
+    // 0.2 is the form default every stored row already holds; sending it
+    // would change every existing chat and some models refuse a temperature.
+    temperature: row.temperature === 0.2 ? undefined : row.temperature,
     headers: row.headers ?? undefined,
     resourceName: row.resourceName ?? undefined,
     region: row.region ?? undefined,

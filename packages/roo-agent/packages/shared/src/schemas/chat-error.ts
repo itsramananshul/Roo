@@ -20,10 +20,12 @@
 /** Categories the UI can render a tailored action for. */
 export const CHAT_ERROR_CODES = [
   'rate_limited', // provider 429
+  'quota_exceeded', // provider 429 because the account has no credit or quota left
   'auth_failed', // 401/403 - key or token rejected
   'provider_config', // missing/invalid provider setup, caught before streaming
   'context_length', // prompt exceeded the model's window
   'content_filter', // upstream refused the content
+  'region_blocked', // provider does not serve the user's country or region
   'connection_failed', // provider or agent server unreachable
   'provider_unavailable', // 5xx, overloaded, or upstream outage
   'unknown',

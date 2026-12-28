@@ -84,6 +84,7 @@ export const LLMConfigSchema = z.object({
   model: z.string().optional(),
   apiKey: z.string().optional(),
   baseUrl: z.string().optional(),
+  temperature: z.number().min(0).max(2).optional(),
   headers: LLMHeadersSchema.optional(),
   // Azure-specific
   resourceName: z.string().optional(),

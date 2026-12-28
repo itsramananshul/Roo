@@ -25,3 +25,24 @@ export function normalizeProviderAddress<T extends ProviderAddress>(
     region: config.region?.trim(),
   }
 }
+
+/**
+ * The Anthropic SDK appends only '/messages' to a custom address and adds '/v1'
+ * itself only for api.anthropic.com. Anthropic-style gateways such as MiniMax
+ * and Moonshot serve the API under '/v1' as well, so an address without a
+ * version segment gets one.
+ */
+export function resolveAnthropicBaseUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '')
+  const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/i.exec(trimmed)?.[0]
+  if (!origin) return trimmed
+  const rest = trimmed.slice(origin.length)
+  const queryAt = rest.search(/[?#]/)
+  const path = (queryAt === -1 ? rest : rest.slice(0, queryAt)).replace(
+    /\/+$/,
+    '',
+  )
+  const suffix = queryAt === -1 ? '' : rest.slice(queryAt)
+  if (/\/v\d+$/i.test(path)) return `${origin}${path}${suffix}`
+  return `${origin}${path}/v1${suffix}`
+}

@@ -94,6 +94,23 @@ const ADAPTIVE_CLAUDE =
 const GEMINI_LATEST = /(^|\/)gemini-(?:[a-z0-9]+-)*latest(?:$|[.-])/i
 
 /**
+ * Whether the OpenAI SDK itself treats this model id as a reasoning model.
+ * Keep in step with its capability check; a gateway prefix such as
+ * `litellm/gpt-5.5` hides the name from it, so the prefix is stripped first.
+ */
+function openaiReasoningModel(modelId: string): boolean {
+  const gpt = /^gpt-(\d+)(?:\.(\d+))?(?:-(.+))?$/.exec(modelId)
+  if (gpt) {
+    const major = Number(gpt[1])
+    const minor = gpt[2] === undefined ? undefined : Number(gpt[2])
+    const variant = gpt[3]
+    const isChat = minor === undefined && variant?.startsWith('chat')
+    return major >= 5 && !isChat
+  }
+  return /^o\d+(?:-|$)/.test(modelId)
+}
+
+/**
  * Builds the per-provider reasoning options attached at the single ToolLoopAgent
  * construction site. Driven by the model's reasoning capability
  * (`cfg.supportsReasoning`) plus provider-specific model gating where sending
@@ -119,15 +136,20 @@ export function buildAgentReasoningConfig(
   const model = cfg.model.toLowerCase()
 
   switch (provider) {
-    case LLM_PROVIDERS.OPENAI:
+    case LLM_PROVIDERS.OPENAI: {
+      const baseModel = model.slice(model.lastIndexOf('/') + 1)
+      const forceReasoning =
+        baseModel !== model && openaiReasoningModel(baseModel)
       return {
         providerOptions: {
           openai: {
             reasoningSummary: summary,
             ...(effort ? { reasoningEffort: effort } : {}),
+            ...(forceReasoning ? { forceReasoning: true } : {}),
           },
         },
       }
+    }
 
     case LLM_PROVIDERS.CHATGPT_PRO:
       return {
@@ -209,7 +231,8 @@ export function buildAgentReasoningConfig(
 
     case LLM_PROVIDERS.OLLAMA:
     case LLM_PROVIDERS.LMSTUDIO:
-      // Local OpenAI-compatible servers take reasoning_effort ("none" turns a
+    case LLM_PROVIDERS.OPENAI_COMPATIBLE:
+      // OpenAI-compatible servers take reasoning_effort ("none" turns a
       // thinking model's reasoning off). Unset leaves the model's own default.
       // The options key is the provider name given in provider-factory.ts.
       return effort
@@ -235,7 +258,6 @@ export function buildAgentReasoningConfig(
         ? { providerOptions: { githubCopilot: { reasoningEffort: effort } } }
         : {}
 
-    // openai-compatible providers auto-surface reasoning_content.
     default:
       return {}
   }

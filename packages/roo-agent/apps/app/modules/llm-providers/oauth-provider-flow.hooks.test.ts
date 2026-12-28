@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, mock } from 'bun:test'
 import * as _providerTemplates from '../../lib/llm-providers/providerTemplates'
 import type { LlmProviderConfig } from '../../lib/llm-providers/types'
+import { planProviderSave } from './llm-providers.helpers'
 import type { OAuthProviderFlowConfig } from './oauth-provider-flow.hooks'
 
 // sonner is an npm package; total-replacement is intentional.
@@ -151,6 +152,45 @@ describe('saveOAuthProviderFromStatus', () => {
     expect(settled).toBe(true)
     if (!savedProvider) throw new Error('Provider was not saved')
     expect(provider).toEqual(savedProvider)
+  })
+
+  it('keeps the saved provider settings when signing in again', async () => {
+    const fresh = await saveOAuthProviderFromStatus({
+      config: chatgptConfig,
+      status: { email: 'user@example.com' },
+      now: 2000,
+      saveProvider: async () => {},
+    })
+    const existing: LlmProviderConfig = {
+      id: 'chatgpt-pro-old',
+      type: 'chatgpt-pro',
+      name: 'My ChatGPT',
+      modelId: 'my-chosen-model',
+      supportsImages: false,
+      contextWindow: 55555,
+      temperature: 0.7,
+      reasoningEffort: 'high',
+      reasoningSummary: 'concise',
+      createdAt: 1111,
+      updatedAt: 1111,
+    }
+
+    const { saved, removedIds } = planProviderSave([existing], fresh, 3000)
+
+    expect(saved).toMatchObject({
+      id: 'chatgpt-pro-old',
+      type: 'chatgpt-pro',
+      name: 'My ChatGPT',
+      modelId: 'my-chosen-model',
+      supportsImages: false,
+      contextWindow: 55555,
+      temperature: 0.7,
+      reasoningEffort: 'high',
+      reasoningSummary: 'concise',
+      createdAt: 1111,
+      updatedAt: 3000,
+    })
+    expect(removedIds).toEqual([])
   })
 
   it('surfaces storage failures to the caller', async () => {

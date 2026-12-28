@@ -216,7 +216,6 @@ function fromApiCallError(
   }
   switch (error.statusCode) {
     case 401:
-    case 403:
       return {
         ...base,
         code: 'auth_failed',
@@ -227,7 +226,46 @@ function fromApiCallError(
         ),
         retryable: false,
       }
+    case 403: {
+      const text = errorMatchText(error)
+      if (isRegionRefusal(text)) {
+        return {
+          ...base,
+          code: 'region_blocked',
+          title: 'Not available in your region',
+          message: safeMessage(
+            error.message,
+            'The provider does not serve your country or region.',
+          ),
+          retryable: false,
+        }
+      }
+      const matched = fromMessage(text, ctx, false)
+      if (matched) return { ...matched, ...base }
+      return {
+        ...base,
+        code: 'auth_failed',
+        title: 'Authentication failed',
+        message: safeMessage(
+          error.message,
+          'The provider rejected your credentials. Check your API key in AI settings.',
+        ),
+        retryable: false,
+      }
+    }
     case 429:
+      if (isOutOfQuota(errorMatchText(error))) {
+        return {
+          ...base,
+          code: 'quota_exceeded',
+          title: 'Out of credit',
+          message: safeMessage(
+            error.message,
+            'Your provider account has no credit or quota left. Check your plan and billing details.',
+          ),
+          retryable: false,
+        }
+      }
       return {
         ...base,
         code: 'rate_limited',
@@ -317,6 +355,30 @@ function fromApiCallError(
   }
 }
 
+function isRegionRefusal(text: string): boolean {
+  return (
+    /unsupported[_ ]country[_ ]region[_ ]territory/i.test(text) ||
+    /country, region, or territory/i.test(text) ||
+    /(?:country|region|territory)[^.\n]{0,30}not (?:supported|available)/i.test(
+      text,
+    ) ||
+    /not (?:available|supported) in (?:your|this) (?:country|region|territory)/i.test(
+      text,
+    )
+  )
+}
+
+/**
+ * Only the codes for an empty account. The sentence "You exceeded your current
+ * quota" is no proof: Gemini also says it for a limit that ends in seconds.
+ */
+function isOutOfQuota(text: string): boolean {
+  return (
+    /\binsufficient_quota\b/i.test(text) ||
+    /\bbilling_hard_limit_reached\b/i.test(text)
+  )
+}
+
 function rejectsApiKey(text: string): boolean {
   return (
     /\bapi[_ ]key\s+(?:is\s+)?(?:not\s+valid|invalid|expired)\b/i.test(text) ||
@@ -375,7 +437,9 @@ function fromMessage(
   if (
     lower.includes('content filter') ||
     lower.includes('content_filter') ||
-    lower.includes('content policy')
+    lower.includes('content policy') ||
+    lower.includes('moderation') ||
+    lower.includes('input was flagged')
   ) {
     return {
       code: 'content_filter',

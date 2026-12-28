@@ -4,10 +4,11 @@ import { createAzure } from '@ai-sdk/azure'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import type { LanguageModelV4 } from '@ai-sdk/provider'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
-import type { LanguageModel } from 'ai'
+import { APICallError, type LanguageModel, wrapLanguageModel } from 'ai'
 import { resolveAzureBaseUrl } from '../lib/clients/llm/azure-endpoint'
 import { resolveProviderHeaders } from '../lib/clients/llm/headers'
 import {
@@ -15,7 +16,10 @@ import {
   shouldUseMockLLM,
 } from '../lib/clients/llm/mock-language-model'
 import { createPatientFetch } from '../lib/clients/llm/patient-fetch'
-import { normalizeProviderAddress } from '../lib/clients/llm/provider-address'
+import {
+  normalizeProviderAddress,
+  resolveAnthropicBaseUrl,
+} from '../lib/clients/llm/provider-address'
 import {
   CODEX_SDK_BASE_URL,
   createCodexFetch,
@@ -36,7 +40,9 @@ function createAnthropicFactory(
   return createAnthropic({
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
-    ...(config.baseUrl && { baseURL: config.baseUrl }),
+    ...(config.baseUrl && {
+      baseURL: resolveAnthropicBaseUrl(config.baseUrl),
+    }),
     fetch: createPatientFetch(),
   })
 }
@@ -277,10 +283,73 @@ export async function createLanguageModel(
   const provider = config.provider as string
   const factory = PROVIDER_FACTORIES[provider]
   if (!factory) throw new Error(`Unknown provider: ${provider}`)
+  const rawModel = factory({
+    ...normalizeProviderAddress(config),
+    headers: resolveProviderHeaders(config.headers, config.conversationId),
+  })(config.model) as LanguageModel
   return {
-    model: factory({
-      ...normalizeProviderAddress(config),
-      headers: resolveProviderHeaders(config.headers, config.conversationId),
-    })(config.model) as LanguageModel,
+    model:
+      config.temperature === undefined
+        ? rawModel
+        : withTemperature(rawModel as LanguageModelV4, config.temperature),
   }
+}
+
+/**
+ * Sends the provider's saved temperature with every call through this model.
+ * Some models take none and refuse the whole request. Which ones is not known
+ * here, so such a request is repeated without it, and so are all later ones.
+ */
+function withTemperature(
+  model: LanguageModelV4,
+  temperature: number,
+): LanguageModel {
+  let isRefused = false
+  const orWithout = async <T>(
+    send: () => PromiseLike<T>,
+    sendWithout: () => PromiseLike<T>,
+  ): Promise<T> => {
+    if (isRefused) return sendWithout()
+    try {
+      return await send()
+    } catch (error) {
+      if (!mayRefuseTemperature(error)) throw error
+      // Servers word this differently, and some repeat the whole request in
+      // any error. Only an answer without it shows it was the temperature.
+      const answer = await Promise.resolve(sendWithout()).catch((again) => {
+        throw isBadRequest(again) ? error : again
+      })
+      isRefused = true
+      return answer
+    }
+  }
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: 'v4',
+      transformParams: async ({ params }) => ({ ...params, temperature }),
+      wrapGenerate: ({ doGenerate, params }) =>
+        orWithout(doGenerate, () =>
+          model.doGenerate({ ...params, temperature: undefined }),
+        ),
+      wrapStream: ({ doStream, params }) =>
+        orWithout(doStream, () =>
+          model.doStream({ ...params, temperature: undefined }),
+        ),
+    },
+  })
+}
+
+function isBadRequest(error: unknown): error is APICallError {
+  return (
+    APICallError.isInstance(error) &&
+    (error.statusCode === 400 || error.statusCode === 422)
+  )
+}
+
+function mayRefuseTemperature(error: unknown): boolean {
+  return (
+    isBadRequest(error) &&
+    /temperature/i.test(`${error.message} ${error.responseBody ?? ''}`)
+  )
 }

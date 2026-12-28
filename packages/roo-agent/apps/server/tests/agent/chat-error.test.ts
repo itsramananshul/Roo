@@ -7,6 +7,7 @@ import {
   toChatError,
   toChatErrorText,
 } from '../../src/agent/chat-error'
+import { isTransientTurnError } from '../../src/api/services/turn-chain'
 
 function apiCallError(
   overrides: Partial<ConstructorParameters<typeof APICallError>[0]> = {},
@@ -30,6 +31,59 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(true)
   })
 
+  it('treats an exhausted quota as out of credit, not a retryable rate limit', () => {
+    const quota = {
+      error: {
+        message:
+          'You exceeded your current quota, please check your plan and billing details.',
+        type: 'insufficient_quota',
+        param: null,
+        code: 'insufficient_quota',
+      },
+    }
+    const error = toChatError(
+      apiCallError({
+        statusCode: 429,
+        message: quota.error.message,
+        responseBody: JSON.stringify(quota),
+        data: quota,
+      }),
+      { provider: 'openai' },
+    )
+
+    expect(error.code).toBe('quota_exceeded')
+    expect(error.title).toBe('Out of credit')
+    expect(error.retryable).toBe(false)
+    expect(error.statusCode).toBe(429)
+    expect(
+      isTransientTurnError(
+        toChatErrorText(
+          apiCallError({
+            statusCode: 429,
+            message: quota.error.message,
+            responseBody: JSON.stringify(quota),
+            data: quota,
+          }),
+          { provider: 'openai' },
+        ),
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps retrying a Gemini limit that ends in seconds', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 429,
+        message:
+          'You exceeded your current quota, please check your plan and billing details. Please retry in 34.07s.',
+        responseBody: '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}',
+      }),
+      { provider: 'google' },
+    )
+    expect(error.code).toBe('rate_limited')
+    expect(error.retryable).toBe(true)
+  })
+
   it('reads Retry-After off the response headers', () => {
     const error = toChatError(
       apiCallError({
@@ -47,6 +101,35 @@ describe('toChatError', () => {
     )
 
     expect(error.code).toBe('auth_failed')
+    expect(error.retryable).toBe(false)
+  })
+
+  it('classifies a 403 content moderation refusal as a content filter', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 403,
+        message:
+          'Your chosen model requires moderation and your input was flagged',
+      }),
+      { provider: 'openrouter' },
+    )
+
+    expect(error.code).toBe('content_filter')
+    expect(error.title).toBe('Content was rejected')
+    expect(error.retryable).toBe(false)
+  })
+
+  it('classifies a 403 country refusal on its own, not as an auth failure', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 403,
+        message: 'Country, region, or territory not supported',
+      }),
+      { provider: 'openrouter' },
+    )
+
+    expect(error.code).toBe('region_blocked')
+    expect(error.title).toBe('Not available in your region')
     expect(error.retryable).toBe(false)
   })
 

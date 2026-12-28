@@ -88,7 +88,15 @@ export function modelSupportsReasoning(model: ModelInfo | undefined): boolean {
  */
 export function getReasoningEffortOptions(
   model: ModelInfo | undefined,
+  providerType?: ProviderType,
 ): string[] {
   const effort = model?.reasoningControls?.find((c) => c.type === 'effort')
-  return effort?.values.length ? effort.values : DEFAULT_EFFORT_VALUES
+  const values = effort?.values.length ? effort.values : DEFAULT_EFFORT_VALUES
+  if (
+    (providerType === 'ollama' || providerType === 'lmstudio') &&
+    !values.includes('none')
+  ) {
+    return ['none', ...values]
+  }
+  return values
 }

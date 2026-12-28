@@ -65,7 +65,11 @@ describe('TabOwnership', () => {
   it('lets the same run go on in a tab it handed off once the user is done', () => {
     let now = 100
     const ownership = new TabOwnership(() => now)
-    ownership.setLivenessProbe(() => ({ startedAt: 50, isBusy: () => true }))
+    ownership.setLivenessProbe(() => ({
+      startedAt: 50,
+      isBusy: () => true,
+      isAsking: () => false,
+    }))
     ownership.claim(1, alice)
     ownership.mark(1, alice, 'handoff')
     now = 200
@@ -78,7 +82,11 @@ describe('TabOwnership', () => {
   it('counts a tab the user sends along again after it was handed back', () => {
     let now = 100
     const ownership = new TabOwnership(() => now)
-    ownership.setLivenessProbe(() => ({ startedAt: 50, isBusy: () => true }))
+    ownership.setLivenessProbe(() => ({
+      startedAt: 50,
+      isBusy: () => true,
+      isAsking: () => false,
+    }))
     ownership.claim(1, alice)
     ownership.mark(1, alice, 'released')
     now = 200
@@ -189,7 +197,13 @@ describe('TabOwnership', () => {
     let runStartedAt = 50
     const ownership = new TabOwnership(() => now)
     ownership.setLivenessProbe((id) =>
-      id === alice.id ? { startedAt: runStartedAt, isBusy: () => false } : true,
+      id === alice.id
+        ? {
+            startedAt: runStartedAt,
+            isBusy: () => false,
+            isAsking: () => false,
+          }
+        : true,
     )
     ownership.claim(1, alice)
     expect(ownership.mark(1, alice, 'handoff')).toBe(true)
@@ -209,7 +223,11 @@ describe('TabOwnership', () => {
 
   it('lets a run use its tab after another run handed it back', () => {
     const ownership = new TabOwnership(() => 100)
-    ownership.setLivenessProbe(() => ({ startedAt: 50, isBusy: () => false }))
+    ownership.setLivenessProbe(() => ({
+      startedAt: 50,
+      isBusy: () => false,
+      isAsking: () => false,
+    }))
     ownership.claim(1, alice)
     ownership.mark(1, alice, 'released')
     expect(ownership.checkDrive(1, { ...bob, grantedTabIds: [1] })).toEqual({
@@ -225,6 +243,7 @@ describe('TabOwnership', () => {
     ownership.setLivenessProbe((id) => ({
       startedAt: id === alice.id ? aliceStartedAt : 50,
       isBusy: () => false,
+      isAsking: () => false,
     }))
     ownership.claim(1, alice)
     expect(ownership.mark(1, alice, 'released')).toBe(true)
@@ -259,7 +278,11 @@ describe('TabOwnership', () => {
     let now = 100
     let startedAt = 50
     const ownership = new TabOwnership(() => now)
-    ownership.setLivenessProbe(() => ({ startedAt, isBusy: () => false }))
+    ownership.setLivenessProbe(() => ({
+      startedAt,
+      isBusy: () => false,
+      isAsking: () => false,
+    }))
     const first = {
       id: 'mcp:anonymous',
       label: 'MCP client',
@@ -301,11 +324,15 @@ describe('TabOwnership', () => {
     /** Alice used tab 1 at 0; her current run started at `startedAt`. */
     function leftover(startedAt: number) {
       const clock = { now: 0 }
-      const run = { startedAt, busy: false }
+      const run = { startedAt, busy: false, asking: false }
       const ownership = new TabOwnership(() => clock.now)
       ownership.setLivenessProbe((id) =>
         id === alice.id
-          ? { startedAt: run.startedAt, isBusy: () => run.busy }
+          ? {
+              startedAt: run.startedAt,
+              isBusy: () => run.busy,
+              isAsking: () => run.asking,
+            }
           : true,
       )
       ownership.claim(1, alice)
@@ -321,7 +348,19 @@ describe('TabOwnership', () => {
       // Bob still needs the user's hand-over; Alice may simply go on.
       expect(ownership.checkDrive(1, bob).ok).toBe(false)
       expect(ownership.checkDrive(1, alice).ok).toBe(true)
-      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
+    })
+
+    it('goes at once to a chat the user sends it along to', () => {
+      const { run, ownership } = leftover(1)
+      run.busy = true
+      expect(ownership.heldByOther(1, bob)).toBe(true)
+      run.asking = true
+      expect(ownership.heldByOther(1, handedToBob)).toBe(true)
+      run.asking = false
+      expect(ownership.heldByOther(1, handedToBob)).toBe(false)
+      expect(ownership.checkDrive(1, handedToBob).ok).toBe(true)
+      // Alice's run does not take it back under Bob's hands.
+      expect(ownership.checkDrive(1, alice).ok).toBe(false)
     })
 
     it('stays with a run that has used it, however long ago', () => {
@@ -340,9 +379,8 @@ describe('TabOwnership', () => {
       clock.now = later
       run.busy = true
       expect(ownership.view(1, bob).kind).toBe('agent')
-      expect(ownership.checkDrive(1, handedToBob).ok).toBe(false)
       run.busy = false
-      expect(ownership.checkDrive(1, handedToBob).ok).toBe(true)
+      expect(ownership.view(1, bob).kind).toBe('user')
     })
   })
 
@@ -400,9 +438,12 @@ describe('TabOwnership', () => {
   })
 
   it('ends a close approval with the run that asked for it', () => {
-    let run: { startedAt: number; isBusy: () => boolean } | undefined = {
+    let run:
+      | { startedAt: number; isBusy: () => boolean; isAsking: () => boolean }
+      | undefined = {
       startedAt: 1,
       isBusy: () => false,
+      isAsking: () => false,
     }
     const ownership = new TabOwnership()
     ownership.setLivenessProbe((id) =>
@@ -425,12 +466,12 @@ describe('TabOwnership', () => {
       false,
     )
 
-    run = { startedAt: 2, isBusy: () => false }
+    run = { startedAt: 2, isBusy: () => false, isAsking: () => false }
     ownership.grantClose(
       [{ tabId: 7, url: 'https://shop.test/cart' }],
       alice.id,
     )
-    run = { startedAt: 3, isBusy: () => false }
+    run = { startedAt: 3, isBusy: () => false, isAsking: () => false }
     expect(ownership.takeCloseGrant(7, alice, 'https://shop.test/cart')).toBe(
       false,
     )

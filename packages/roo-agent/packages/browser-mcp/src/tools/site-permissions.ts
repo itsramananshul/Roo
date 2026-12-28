@@ -11,6 +11,7 @@ import { defineTool, errorResult, textResult } from './framework'
  *
  * These are DevTools overrides: Chromium keeps them per browser context while
  * this CDP connection lives and drops them when it closes (or on `reset`).
+ * Roo resets a conversation's own when its run ends (clearSitePermissions).
  * They never edit the user's saved site settings.
  *
  * Overrides are browser-wide, but each caller only takes back its own. CDP can
@@ -81,6 +82,25 @@ async function replaceOverrides(
   overrides.list = kept
 }
 
+/**
+ * Takes back what `callerId` set, once its run is over: a grant must not
+ * outlive the task it was for, nor beat the user's own setting after it.
+ */
+export async function clearSitePermissions(
+  session: BrowserSession,
+  callerId: string,
+): Promise<void> {
+  const connection = (session as { protocol?: ProtocolApi }).protocol
+  const overrides = connection && overridesByConnection.get(connection)
+  if (!connection || !overrides) return
+  // In turn: a `set` still on its way when the user pressed Stop comes first.
+  await inTurn(session, overrides, async () => {
+    const kept = overrides.list.filter((o) => o.caller !== callerId)
+    if (kept.length === overrides.list.length) return
+    await replaceOverrides(connection.Browser, overrides, kept)
+  })
+}
+
 /** Model-facing names mapped to W3C PermissionDescriptor names. */
 const PERMISSIONS = {
   camera: { name: 'camera' },
@@ -121,7 +141,7 @@ export function normalizePermissionOrigin(value: string): string | null {
 export const site_permissions = defineTool({
   name: 'site_permissions',
   description:
-    "Answer a website permission request (camera, microphone, geolocation, notifications, clipboard-read/write, midi, ...) without the browser's permission bubble. `set` gives an origin grant or deny for one permission, or prompt to take your override back (the user's own setting applies, or the site asks normally); `reset` clears every override you made. Overrides last until the browser connection restarts and do not change the user's saved site settings. Grant camera, microphone, geolocation or clipboard-read only when the user's task needs it on that exact site; prefer deny or leaving it alone otherwise.",
+    "Answer a website permission request (camera, microphone, geolocation, notifications, clipboard-read/write, midi, ...) without the browser's permission bubble. `set` gives an origin grant or deny for one permission, or prompt to take your override back (the user's own setting applies, or the site asks normally); `reset` clears every override you made. Overrides end with your run and do not change the user's saved site settings. Grant camera, microphone, geolocation or clipboard-read only when the user's task needs it on that exact site; prefer deny or leaving it alone otherwise.",
   input: z
     .object({
       action: z.enum(['set', 'reset']),
