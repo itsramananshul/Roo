@@ -8,6 +8,7 @@ import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { createBrowsingMemoryRoutes } from '../../../src/api/routes/browsing-memory'
 import { createSearchRoutes } from '../../../src/api/routes/search'
 import { createMemorySiteRecipeStore } from '../../../src/lib/action-cache/site-recipe-store'
@@ -115,6 +116,26 @@ describe('/browsing-memory routes', () => {
     })
     const cleared = await app.request('/pages', { method: 'DELETE' })
     expect(await cleared.json()).toEqual({ deleted: 1, siteRecipesDeleted: 0 })
+  })
+
+  it('does not remember a tab an agent opened', async () => {
+    useTempDb()
+    const browserSession = {}
+    tabOwnershipOf(browserSession).claim(7, {
+      id: 'conversation:run',
+      label: 'run',
+    })
+    const app = createBrowsingMemoryRoutes({
+      browserSession: browserSession as never,
+    })
+    const response = await app.request(
+      '/capture',
+      json({ tabId: 7, url: 'https://example.com/a' }),
+    )
+    expect(await response.json()).toEqual({
+      status: 'skipped',
+      reason: 'agent-opened',
+    })
   })
 
   it('keeps a new pause even when the paused list is full', async () => {
