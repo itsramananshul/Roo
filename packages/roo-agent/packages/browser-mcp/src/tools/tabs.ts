@@ -89,7 +89,9 @@ export const tabs = defineTool({
         const ownership = tabOwnershipOf(ctx.session)
         ownership.retainOnly(allPages.map((p) => p.tabId))
         claimOwnPopups(ctx.session, ctx.caller)
-        const pages = allPages.filter((p) => !p.hidden)
+        const pages = allPages.filter(
+          (p) => !p.hidden && visibleToCaller(ctx, p),
+        )
         const owners = pages.map((p) => ownership.view(p.tabId, ctx.caller))
         const lines = pages.map((p, i) =>
           formatPageLine(p, ctx.caller ? owners[i] : undefined),
@@ -109,7 +111,7 @@ export const tabs = defineTool({
         // own current page comes first, so concurrent runs never pick up each
         // other's page from here.
         const own = ctx.caller ? await callerCurrentPage(ctx) : undefined
-        const page = own?.page ?? (await ctx.session.pages.getActive())
+        const page = await activePage(ctx, own?.page)
         if (!page) {
           return errorResult('tabs active: no active page found.')
         }
@@ -303,6 +305,10 @@ async function closePages(ctx: ToolContext, ids: number[]) {
       refreshed ??
       ctx.session.pages.getInfo(pageId) ??
       (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
+    if (info && !visibleToCaller(ctx, info)) {
+      refused.push(`tabs close: unknown page ${pageId}.`)
+      continue
+    }
     if (ctx.caller && info && typeof info.tabId === 'number') {
       const approved =
         !ownership.heldByOther(info.tabId, ctx.caller) &&
@@ -367,7 +373,9 @@ async function callerCurrentPage(
   const caller = ctx.caller
   if (!caller) return undefined
   const ownership = tabOwnershipOf(ctx.session)
-  const pages = await ctx.session.pages.list()
+  const pages = (await ctx.session.pages.list()).filter((page) =>
+    visibleToCaller(ctx, page),
+  )
   const openTabs = new Set(pages.map((page) => page.tabId))
   const candidates: Array<{ tabId: number; source: 'task' | 'recent' }> = []
   if (caller.contextTabId !== undefined) {
@@ -383,6 +391,28 @@ async function callerCurrentPage(
     if (page) return { page, source: candidate.source }
   }
   return undefined
+}
+
+async function activePage(
+  ctx: ToolContext,
+  own: PageInfo | undefined,
+): Promise<PageInfo | undefined> {
+  const candidate = own ?? (await ctx.session.pages.getActive())
+  return candidate && visibleToCaller(ctx, candidate) ? candidate : undefined
+}
+
+/**
+ * Private tabs belong to the chat started in their window only; every other
+ * chat and outside MCP client never sees them.
+ */
+function visibleToCaller(
+  ctx: Pick<ToolContext, 'defaultWindowId'>,
+  page: Pick<PageInfo, 'isPrivate' | 'windowId'>,
+): boolean {
+  return (
+    !page.isPrivate ||
+    (ctx.defaultWindowId !== undefined && page.windowId === ctx.defaultWindowId)
+  )
 }
 
 function formatPageLine(
@@ -417,7 +447,9 @@ async function showPage(
     const info =
       ctx.session.pages.getInfo(pageId) ??
       (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
-    if (!info) return errorResult(`tabs ${action}: unknown page ${pageId}.`)
+    if (!info || !visibleToCaller(ctx, info)) {
+      return errorResult(`tabs ${action}: unknown page ${pageId}.`)
+    }
     if (typeof info.tabId === 'number') {
       const decision = tabOwnershipOf(ctx.session).checkShow(
         info.tabId,
@@ -462,7 +494,9 @@ async function giveBack(
   const info =
     ctx.session.pages.getInfo(pageId) ??
     (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
-  if (!info) return errorResult(`tabs ${mark}: unknown page ${pageId}.`)
+  if (!info || !visibleToCaller(ctx, info)) {
+    return errorResult(`tabs ${mark}: unknown page ${pageId}.`)
+  }
   const done = tabOwnershipOf(ctx.session).mark(
     info.tabId,
     ctx.caller,

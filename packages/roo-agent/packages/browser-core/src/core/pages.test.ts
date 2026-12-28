@@ -305,6 +305,37 @@ describe('PageManager', () => {
     expect(listed[0]).not.toHaveProperty('isHidden')
   })
 
+  it('marks tabs of a private window, not a regular one', async () => {
+    const cdp = {
+      Browser: {
+        getTabs: async () => ({
+          tabs: [
+            {
+              ...tab('target-a', 'https://a.example'),
+              tabId: 43,
+              browserContextId: 'Default',
+              browserProfileId: 'Default',
+            },
+            {
+              ...tab('target-b', 'https://b.example'),
+              tabId: 44,
+              browserContextId: 'Default',
+            },
+          ],
+        }),
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+
+    const listed = await pages.list()
+    expect(listed.map((page) => [page.url, page.isPrivate])).toEqual([
+      ['https://a.example', undefined],
+      ['https://b.example', true],
+    ])
+  })
+
   it('keeps a page id across an internal browser page', async () => {
     let extensionUrl = 'chrome-extension://abc/page.html'
     const cdp = {

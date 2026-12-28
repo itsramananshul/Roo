@@ -10,6 +10,7 @@ import {
   EXCLUDED_URL_PREFIXES,
   type SessionId,
 } from './connection'
+import { isPrivateWindow } from './windows'
 
 export interface PageInfo {
   pageId: number
@@ -26,6 +27,8 @@ export interface PageInfo {
   groupId?: string
   /** Internal browser pages (extensions, devtools) that are not offered as pages. */
   hidden?: true
+  /** A tab in a private (incognito) window. */
+  isPrivate?: true
 }
 
 export interface PageSession {
@@ -810,7 +813,8 @@ function samePageInfo(left: PageInfo, right: PageInfo): boolean {
     left.isPinned === right.isPinned &&
     left.windowId === right.windowId &&
     left.index === right.index &&
-    left.groupId === right.groupId
+    left.groupId === right.groupId &&
+    left.isPrivate === right.isPrivate
   )
 }
 
@@ -840,5 +844,6 @@ function pageInfoFromProtocol(
     ...(tab.index !== undefined && { index: tab.index }),
     ...(tab.groupId !== undefined && { groupId: tab.groupId }),
     ...(hidden && { hidden: true as const }),
+    ...(isPrivateWindow(tab) && { isPrivate: true as const }),
   }
 }

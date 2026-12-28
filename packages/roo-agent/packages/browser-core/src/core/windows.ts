@@ -3,6 +3,16 @@ import type { CdpConnection } from './connection'
 
 export type { WindowInfo }
 
+/** Whether a window belongs to a private (incognito) profile. */
+export function isPrivateWindow(
+  window: Pick<WindowInfo, 'browserProfileId' | 'browserContextId'>,
+): boolean {
+  return (
+    window.browserProfileId === undefined &&
+    window.browserContextId !== undefined
+  )
+}
+
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
