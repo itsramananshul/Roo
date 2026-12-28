@@ -70,6 +70,20 @@ describe('toChatError', () => {
     ).toBe(false)
   })
 
+  it('keeps retrying a Gemini limit that ends in seconds', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 429,
+        message:
+          'You exceeded your current quota, please check your plan and billing details. Please retry in 34.07s.',
+        responseBody: '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}',
+      }),
+      { provider: 'google' },
+    )
+    expect(error.code).toBe('rate_limited')
+    expect(error.retryable).toBe(true)
+  })
+
   it('reads Retry-After off the response headers', () => {
     const error = toChatError(
       apiCallError({
