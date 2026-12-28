@@ -3,15 +3,18 @@ export {
   type LlmHubProvider,
 } from '@/lib/llm-hub/storage'
 
-/** Whether a host names this computer or a local-only server. */
+const LOCAL_IPV4 =
+  /^(?:0\.0\.0\.0|127(?:\.\d+){3}|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2})$/
+
+/** Whether a host names this computer or a machine in the home network. */
 function isLocalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const host = hostname.toLowerCase().replace(/\.$/, '')
   return (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === '::1' ||
-    host === '0.0.0.0' ||
-    /^127(?:\.\d{1,3}){3}$/.test(host)
+    host === '[::1]' ||
+    LOCAL_IPV4.test(host) ||
+    /\.(?:localhost|local)$/.test(host) ||
+    // A name without a dot ("localhost", "nas") cannot be a public site.
+    /^[^.:]+$/.test(host)
   )
 }
 
