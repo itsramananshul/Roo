@@ -672,8 +672,12 @@ async function runHandler(
   }
   if (resumed) responseRef.current = resumed.extra
   const response = responseRef.current
+  // Keep the caller's own signal reachable as stopSignal: `signal` is the
+  // child raceHold disposes when the call returns, which is too early for
+  // work the call handed back to the agent (a pending point picker).
+  const stopSignal = ctx.stopSignal ?? ctx.signal
   const run = (signal: AbortSignal) =>
-    def.handler(args, { ...ctx, signal }, response)
+    def.handler(args, { ...ctx, signal, stopSignal }, response)
   try {
     const outcome = await raceHold(
       def,
