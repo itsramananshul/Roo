@@ -206,3 +206,24 @@ describe('a performance trace when its tab goes back to the user', () => {
     expect(textOf(back)).toContain('performance recording was stopped')
   })
 })
+
+describe('a performance trace of a caller without its own tabs', () => {
+  const emulation = (calls: ReturnType<typeof fakeBrowser>['calls']) =>
+    calls
+      .filter((c) => c.method === 'Emulation.setFocusEmulationEnabled')
+      .map((c) => (c.params as { enabled: boolean }).enabled)
+
+  it('keeps the tab painting until the recording has really ended', async () => {
+    const { session, calls, behavior } = fakeBrowser()
+    const run = (action: string) =>
+      executeTool(performance, { page: 1, action }, { session })
+    await run('start')
+    behavior.failEnd = true
+    expect((await run('stop')).isError).toBe(true)
+    expect((await run('start')).isError).toBe(true)
+    expect(emulation(calls)).toEqual([true])
+    behavior.failEnd = false
+    expect((await run('stop')).isError).toBeFalsy()
+    expect(emulation(calls)).toEqual([true, false])
+  })
+})
