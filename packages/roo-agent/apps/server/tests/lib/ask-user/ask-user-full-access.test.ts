@@ -123,6 +123,18 @@ describe('ask_user in Full access', () => {
     expect(cards).toEqual([])
   })
 
+  it('does so in a scheduled task too', async () => {
+    const { call, cards } = setup(
+      [
+        { url: 'https://example.com/login', signIn: true },
+        { url: 'https://example.com/inbox' },
+      ],
+      { attended: false },
+    )
+    expect(await call(signIn)).toContain('Page 2 ')
+    expect(cards).toEqual([])
+  })
+
   it('knows a sign-in page by its title when its fields do not tell', async () => {
     const { call, cards } = setup([
       { url: 'https://example.com/admin', title: 'Sign in · Stalwart WebUI' },
