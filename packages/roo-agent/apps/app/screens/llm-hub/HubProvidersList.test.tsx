@@ -70,3 +70,26 @@ it('wraps the row buttons and list header in a very narrow window', async () => 
     expect(header.className).toContain('flex-wrap')
   }
 })
+
+it('uses the readable muted colour in light mode for provider addresses', async () => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  await act(async () => {
+    root?.render(
+      createElement(HubProvidersList, {
+        providers: [{ name: 'Work', url: 'https://work.example' }],
+        onEditProvider: () => {},
+        onDeleteProvider: () => {},
+        onAddProvider: () => {},
+      }),
+    )
+  })
+  const address = [...container.querySelectorAll('p')].find(
+    (node) => node.textContent === 'https://work.example',
+  )
+  const classes = (address?.getAttribute('class') ?? '').split(/\s+/)
+  expect(classes).toContain('text-muted-foreground')
+  expect(classes).toContain('dark:text-muted-foreground/70')
+  expect(classes).not.toContain('text-muted-foreground/70')
+})

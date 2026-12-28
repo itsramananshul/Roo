@@ -37,7 +37,7 @@ export const HubProviderRow: FC<HubProviderRowProps> = ({
         <div className="mb-0.5 flex items-center gap-2">
           <span className="block truncate font-semibold">{provider.name}</span>
         </div>
-        <p className="truncate text-muted-foreground/70 text-xs">
+        <p className="truncate text-muted-foreground text-xs dark:text-muted-foreground/70">
           {provider.url}
         </p>
       </div>

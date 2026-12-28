@@ -204,7 +204,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
                       ? 'No active tabs'
                       : `No tabs matching "${filterText}"`}
                   </div>
-                  <div className="mt-1 text-muted-foreground/70 text-xs">
+                  <div className="mt-1 text-muted-foreground text-xs dark:text-muted-foreground/70">
                     {allTabs.length === 0
                       ? 'Open some web pages to attach them'
                       : 'Try a different search term'}
@@ -308,7 +308,7 @@ const TabPickerSelectorPopover: FC<TabPickerSelectorPopoverProps> = ({
                       ? 'No active tabs'
                       : `No tabs matching "${filterText}"`}
                   </div>
-                  <div className="mt-1 text-muted-foreground/70 text-xs">
+                  <div className="mt-1 text-muted-foreground text-xs dark:text-muted-foreground/70">
                     {allTabs.length === 0
                       ? 'Open some web pages to attach them'
                       : 'Try a different search term'}
