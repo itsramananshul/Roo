@@ -208,6 +208,30 @@ describe('conversation target ownership', () => {
       ),
     ).toBe(codex)
   })
+  it('prefers the agent for new chats among those of the same kind', () => {
+    expect(
+      resolveRestoredChatTarget(
+        { id: 'c1', messages: [], targetType: 'codex', agentId: 'removed' },
+        targets,
+        otherCodex,
+      ),
+    ).toBe(otherCodex)
+  })
+  it('never takes one custom program for another', () => {
+    const openCode = {
+      kind: 'acp',
+      id: 'opencode',
+      agentId: 'opencode',
+      agentType: 'custom',
+    } as SidepanelChatTarget
+    expect(
+      resolveRestoredChatTarget(
+        { id: 'c1', messages: [], targetType: 'custom', agentId: 'gemini' },
+        [...targets, openCode],
+        openCode,
+      ),
+    ).toBeUndefined()
+  })
   it('never substitutes an agent of another kind for a removed one', () => {
     expect(
       resolveRestoredChatTarget(

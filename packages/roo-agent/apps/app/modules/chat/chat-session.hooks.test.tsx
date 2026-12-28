@@ -635,6 +635,27 @@ describe('an old chat whose agent was deleted', () => {
     })
   }
 
+  it('goes on with another agent of its kind, on the same model', async () => {
+    savedConversation(
+      {
+        id,
+        targetType: 'claude',
+        agentId: 'deleted-agent',
+        modelId: 'opus',
+      },
+      'fix the bug',
+      'Fixed',
+    )
+    const view = await mountSession(undefined, `/?conversationId=${id}`)
+    await view.settle()
+    expect(view.session().selectedProvider?.id).toBe(CLAUDE.id)
+    // The user is told that another agent answers from now on.
+    expect(view.session().lostTarget).toBe('acp')
+    await view.run((s) => s.sendMessage({ text: 'and the tests?' }))
+    expect(server.turns[0]).toMatchObject({ target: toClaude, modelId: 'opus' })
+    await view.unmount()
+  })
+
   it('is noticed when the agent is deleted while the chat is open', async () => {
     savedConversation(
       { id, targetType: 'claude', agentId: CLAUDE.id },
