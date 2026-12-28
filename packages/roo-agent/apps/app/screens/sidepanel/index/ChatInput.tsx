@@ -117,9 +117,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       startPosition: 0,
     })
 
-    // A changing default would fill an untouched box and leave the caret in
-    // front of the text. Later text is written below, which puts it behind.
-    const [firstInput] = useState(input)
     const inputRef = useRef(input)
     const mentionStateRef = useRef(mentionState)
     /** A tab was picked in the open mention, so its `@…` is not message text. */
@@ -129,8 +126,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     // undo history still restores it. Only write text that came from code.
     useLayoutEffect(() => {
       const textarea = textareaRef.current
-      if (!textarea || textarea.value === input) return
-      textarea.value = input
+      if (!textarea) return
+      if (textarea.value !== input) {
+        textarea.value = input
+      } else if (inputRef.current !== input) {
+        // An untouched box took it from its default, with the caret in front.
+        textarea.setSelectionRange?.(input.length, input.length)
+      }
     }, [input])
 
     useEffect(() => {
@@ -525,7 +527,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             <textarea
               ref={textareaRef}
               className="field-sizing-content wrap-anywhere max-h-60 min-h-[44px] min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pr-1 pl-1 text-[15px] outline-none placeholder:text-muted-foreground/80"
-              defaultValue={firstInput}
+              // Has to follow the text: with a fixed default, undo takes back
+              // whole passages and redo can lose what was typed last.
+              defaultValue={input}
               onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
