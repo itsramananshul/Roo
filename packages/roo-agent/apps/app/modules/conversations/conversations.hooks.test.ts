@@ -20,6 +20,7 @@ mock.module('@/lib/conversations/deleted-conversation-storage', () => ({
 
 const {
   fetchServerConversations,
+  searchServerConversations,
   fetchServerConversation,
   deleteServerConversation,
 } = await import('./conversations.hooks')
@@ -107,6 +108,26 @@ describe('server conversations api', () => {
     })
     await expect(deleteServerConversation('a')).rejects.toThrow('quota')
     expect(announceDeleted).toHaveBeenCalledWith('a')
+  })
+
+  it('searches conversations through the server for the sidebar list', async () => {
+    const fetchMock = mock((_input: RequestInfo | URL) =>
+      Promise.resolve(
+        jsonResponse({
+          conversations: [
+            { id: 'a', lastMessagedAt: 2, lastUserMessage: 'thanks' },
+          ],
+        }),
+      ),
+    )
+    globalThis.fetch = fetchMock as never
+
+    expect(await searchServerConversations('lisbon hotels')).toEqual([
+      { id: 'a', lastMessagedAt: 2, lastUserMessage: 'thanks' },
+    ])
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'http://127.0.0.1:9999/conversations?q=lisbon+hotels',
+    )
   })
 
   it('throws when the list request fails', async () => {

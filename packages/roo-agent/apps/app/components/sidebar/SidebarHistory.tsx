@@ -8,7 +8,10 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useActiveConversation } from '@/modules/conversations/active-conversation-context'
-import { useServerConversations } from '@/modules/conversations/conversations.hooks'
+import {
+  useServerConversationSearch,
+  useServerConversations,
+} from '@/modules/conversations/conversations.hooks'
 import {
   conversationTitle,
   HISTORY_PAGE_SIZE,
@@ -34,11 +37,22 @@ export function SidebarHistory({
   const visible = open && expanded
   // Poll only while visible: another tab or the side panel can finish a turn
   // independently of this window's query cache.
-  const { data, isPending, isError, refetch } = useServerConversations(
-    visible,
-    5_000,
+  const conversations = useServerConversations(visible, 5_000)
+  const searchText = search.trim()
+  const searching = searchText.length > 0
+  const found = useServerConversationSearch(searchText, visible)
+  const data = searching ? found.data : conversations.data
+  const isPending = searching ? found.isPending : conversations.isPending
+  const isError = searching ? found.isError : conversations.isError
+  const refetch = searching ? found.refetch : conversations.refetch
+  // While searching, the server has already matched the title and every
+  // message the user wrote; the rows here only group and page the matches.
+  const { groups, hasMore, total } = historyList(
+    data ?? [],
+    searching ? '' : search,
+    limit,
+    now,
   )
-  const { groups, hasMore, total } = historyList(data ?? [], search, limit, now)
 
   useEffect(() => {
     if (!visible) return

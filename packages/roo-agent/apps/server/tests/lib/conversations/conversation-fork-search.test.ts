@@ -487,6 +487,32 @@ describe('DbConversationStore fork', () => {
       SOURCE_ID,
     ])
   })
+
+  test('history search reads the title and every user message, not replies', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+      lastMessagedAt: 10,
+    })
+    await store.save({
+      id: OTHER_ID,
+      messages: [
+        user('u1', 'Café menu'),
+        assistant('a1', 'Lisbon hotels are nice'),
+      ],
+      targetType: 'browseros',
+      lastMessagedAt: 20,
+    })
+    const ids = async (query: string) =>
+      (await store.searchHistory(query)).map((item) => item.id)
+
+    expect(await ids('lisbon')).toEqual([SOURCE_ID])
+    expect(await ids('book the cheapest')).toEqual([SOURCE_ID])
+    expect(await ids('cafe')).toEqual([OTHER_ID])
+    expect(await ids('thanks')).toEqual([])
+  })
 })
 
 describe('DbConversationStore search beyond ASCII', () => {

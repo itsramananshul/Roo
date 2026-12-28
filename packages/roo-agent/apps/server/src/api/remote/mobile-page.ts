@@ -531,6 +531,7 @@ ${REMOTE_STREAM_SCRIPT}
     agentDefaults: {},    // agentId -> model the agent is saved with
     providerModels: {},   // providerId -> its model
     conversations: [],
+    searchMatched: null,
     runningIds: {},
     openGroups: {},
     openSteps: {},
@@ -1354,10 +1355,30 @@ ${REMOTE_STREAM_SCRIPT}
       '</button>';
   }
 
+  var searchSeq = 0;
+  function searchConversations(query){
+    var seq = ++searchSeq;
+    if (!query) { S.searchMatched = null; renderDrawerList(); return; }
+    api('/remote/api/conversations?q=' + encodeURIComponent(query)).then(function(data){
+      if (seq !== searchSeq) return;
+      var matched = {};
+      ((data && data.conversations) || []).forEach(function(conv){ matched[conv.id] = true; });
+      S.searchMatched = matched;
+      renderDrawerList();
+    }).catch(function(){
+      if (seq !== searchSeq) return;
+      S.searchMatched = null;
+      renderDrawerList();
+    });
+  }
+
   function renderDrawerList(){
     var query = $('search').value.trim().toLowerCase();
+    var matched = S.searchMatched;
     var list = S.conversations.filter(function(conv){
-      return !query || convTitle(conv).toLowerCase().indexOf(query) >= 0;
+      if (!query) return true;
+      if (matched) return !!matched[conv.id];
+      return convTitle(conv).toLowerCase().indexOf(query) >= 0;
     });
     var html = '';
     var runningRows = list.filter(function(conv){ return S.runningIds[conv.id]; });
@@ -1380,7 +1401,11 @@ ${REMOTE_STREAM_SCRIPT}
     var button = event.target.closest('[data-conv]');
     if (button) openConversation(button.getAttribute('data-conv'));
   });
-  $('search').addEventListener('input', renderDrawerList);
+  $('search').addEventListener('input', function(){
+    var query = $('search').value.trim();
+    renderDrawerList();
+    searchConversations(query);
+  });
 
   function openDrawer(){
     openOverlay('drawer');
