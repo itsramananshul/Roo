@@ -174,3 +174,25 @@ describe('a sign-in page on another domain than its site', () => {
     expect(await b.find(page)).toBeUndefined()
   })
 })
+
+describe('a signed-in tab that is still called a sign-in page', () => {
+  const asked: FakeTab = { url: 'https://app.example/login', form: true }
+
+  it('is judged by whether it shows a form', async () => {
+    const b = fakeBrowser()
+    b.open.set(4, asked)
+    b.open.set(5, { url: 'https://app.example/login?next=1', form: true })
+    b.open.set(6, { url: 'https://app.example/login#/inbox', title: 'Login' })
+    expect(await b.find(1)).toBe('https://app.example/login#/inbox')
+  })
+
+  it('comes after a tab whose name says nothing of a sign-in', async () => {
+    const b = fakeBrowser()
+    b.open.set(4, asked)
+    b.open.set(5, { url: 'https://app.example/home', title: 'Log in' })
+    b.open.set(6, { url: 'https://app.example/inbox', title: 'Inbox' })
+    expect(await b.find(1)).toBe('https://app.example/inbox')
+    expect(await b.find(1)).toBe('https://app.example/home')
+    expect(await b.find(1)).toBeUndefined()
+  })
+})
