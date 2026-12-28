@@ -189,11 +189,7 @@ export async function getPageMonitor(
     const monitor = new PageMonitor(connection, targetId, sessionId, epoch)
     registry.monitors.set(targetId, monitor)
     if (!(await evictOverflow(browser, registry, targetId))) {
-      registry.monitors.delete(targetId)
-      monitor.dispose()
-      await browser.protocol.Target.detachFromTarget({
-        sessionId: monitor.sessionId,
-      }).catch(() => {})
+      await dropPageMonitor(browser, monitor).catch(() => {})
       throw new Error(
         `Too many pages (${MONITOR_LIMITS.MONITORED_PAGES}) are being monitored with active routes, capture or traces. Stop one of those before watching another page.`,
       )
@@ -228,14 +224,24 @@ async function evictOverflow(
       entries.find(([, monitor]) => !monitor.pinned) ??
       entries[0]
     if (!victim) return false
-    const [oldestTarget, oldest] = victim
-    registry.monitors.delete(oldestTarget)
-    oldest.dispose()
-    await browser.protocol.Target.detachFromTarget({
-      sessionId: oldest.sessionId,
-    }).catch(() => {})
+    await dropPageMonitor(browser, victim[1]).catch(() => {})
   }
   return true
+}
+
+/**
+ * Forgets a monitor with all state kept on it and detaches its session, which
+ * makes Chromium end whatever that session had switched on.
+ */
+export async function dropPageMonitor(
+  browser: BrowserSession,
+  monitor: PageMonitor,
+): Promise<void> {
+  registryFor(browser).monitors.delete(monitor.targetId)
+  monitor.dispose()
+  await browser.protocol.Target.detachFromTarget({
+    sessionId: monitor.sessionId,
+  })
 }
 
 /** The existing monitor for a page, if any, without attaching a new one. */
