@@ -470,13 +470,29 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
     if (hasHeader && sheet.header) {
       const headerRow = worksheet.addRow(sheet.header)
       headerRow.font = { bold: true }
+      sheet.header.forEach((value, column) => {
+        if (typeof value === 'string' && value.includes('\n')) {
+          headerRow.getCell(column + 1).alignment = {
+            vertical: 'top',
+            wrapText: true,
+          }
+        }
+      })
     }
     for (const row of sheet.rows) {
-      worksheet.addRow(
+      const added = worksheet.addRow(
         row.map((value) =>
           toExcelValue(value, rewrite, sheet.parseNumbers ?? false),
         ),
       )
+      row.forEach((value, column) => {
+        if (typeof value === 'string' && value.includes('\n')) {
+          added.getCell(column + 1).alignment = {
+            vertical: 'top',
+            wrapText: true,
+          }
+        }
+      })
     }
   })
 

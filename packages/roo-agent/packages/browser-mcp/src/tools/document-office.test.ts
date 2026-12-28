@@ -667,6 +667,19 @@ describe('document_xlsx and document_csv', () => {
     expect(notes?.views ?? []).toHaveLength(0)
   })
 
+  it('wraps cells whose text has more than one line', async () => {
+    const result = await executeTool(
+      document_xlsx,
+      { sheets: [{ name: 'A', rows: [['1 Main St\nOslo'], ['one line']] }] },
+      { session },
+    )
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(readFileSync(pathOf(result))))
+    const sheet = workbook.getWorksheet('A')
+    expect(sheet?.getCell('A1').alignment?.wrapText).toBe(true)
+    expect(sheet?.getCell('A2').alignment?.wrapText).toBeFalsy()
+  })
+
   it('keeps text that starts with "=" as text and says so', async () => {
     const copied = ['=== Totals ===', '=HYPERLINK("http://x.test","Open")']
     const result = await executeTool(
