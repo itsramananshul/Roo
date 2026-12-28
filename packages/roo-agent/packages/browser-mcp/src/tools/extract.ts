@@ -527,11 +527,7 @@ async function writeExtractOutput(
     suffix = '',
   ) => {
     const bytes =
-      typeof content === 'string'
-        ? extension === 'csv'
-          ? encodeCsv(content)
-          : encoder.encode(content)
-        : content
+      typeof content === 'string' ? encoder.encode(content) : content
     if (filename) {
       return writeNamedToolOutputFile({
         filename: `${filename}${suffix}`,
@@ -575,7 +571,11 @@ async function writeExtractOutput(
       neutralizeFormulas: true,
     })
     paths.push(
-      await write(csv, 'csv', datasets.length > 1 ? `-${index + 1}` : ''),
+      await write(
+        encodeCsv(csv),
+        'csv',
+        datasets.length > 1 ? `-${index + 1}` : '',
+      ),
     )
   }
   return paths
