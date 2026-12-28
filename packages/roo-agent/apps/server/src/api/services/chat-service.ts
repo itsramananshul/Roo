@@ -743,6 +743,9 @@ export class ChatService {
     ]) {
       lease?.updateTurn?.({ accessMode })
     }
+    if (accessMode !== 'full') {
+      this.tabOwnership()?.endFullAccess(conversationOwnerId(conversationId))
+    }
     // What the pages of the run download follows it at once as well.
     this.conversationRuns.setAccessMode(conversationId, accessMode)
     if (current && current !== accessMode) {

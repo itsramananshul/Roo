@@ -11,7 +11,8 @@
  *   - the user hands a tab over by starting a run on it or attaching it to the
  *     message (`grantedTabIds` on the caller), or by pressing Done on a step
  *     the agent asked them to do there (`handOver`);
- *   - with Full access every tab of the user counts as handed over;
+ *   - with Full access every tab of the user may be driven; a claim made only
+ *     for that is dropped and is the user's again outside Full access;
  *   - `release` gives a tab back to the user, `handoff` gives it back with a
  *     note that the result is there for the user to look at or finish.
  *
@@ -56,6 +57,8 @@ export interface TabClaim {
   handle?: string
   /** Set when the user handed the tab over, so the user may be in it too. */
   handedOver?: true
+  /** Set when the claim exists only because the caller had Full access. */
+  fullAccess?: true
   /** Set when the owner gave the tab back; the tab is the user's again. */
   mark?: TabMark
   markedAt?: number
@@ -217,13 +220,30 @@ export class TabOwnership {
     tabId: number,
     caller: TabCaller | undefined,
   ): boolean {
+    if (caller && claim.ownerId === caller.id) return false
     if (!this.isLive(claim)) return false
-    if (!caller?.grantedTabIds?.includes(tabId)) return true
+    if (!this.grantedByUser(tabId, caller)) return true
     const run = this.liveness?.(claim.ownerId)
     return (
       typeof run !== 'object' ||
       claim.lastUsedAt >= run.startedAt ||
       run.isAsking()
+    )
+  }
+
+  /** Whether the user handed `tabId` to this caller (the context tab counts). */
+  private grantedByUser(tabId: number, caller: TabCaller | undefined): boolean {
+    return Boolean(
+      caller?.grantedTabIds?.includes(tabId) || caller?.contextTabId === tabId,
+    )
+  }
+
+  /** Whether `claim` still makes the tab `caller`'s own. */
+  private owns(claim: TabClaim, caller: TabCaller): boolean {
+    return (
+      !claim.mark &&
+      claim.ownerId === caller.id &&
+      (!claim.fullAccess || caller.fullAccess === true)
     )
   }
 
@@ -239,7 +259,9 @@ export class TabOwnership {
   view(tabId: number, caller: TabCaller | undefined): TabOwnerView {
     const claim = this.claims.get(tabId)
     if (!claim || claim.mark) return { kind: 'user', claim }
-    if (caller && claim.ownerId === caller.id) return { kind: 'you', claim }
+    if (caller && this.owns(claim, caller)) {
+      return { kind: 'you', claim }
+    }
     return this.blocks(claim, tabId, caller)
       ? { kind: 'agent', claim }
       : { kind: 'user', claim }
@@ -312,7 +334,8 @@ export class TabOwnership {
       claim?.ownerId === caller.id &&
       !claim.mark &&
       !claim.handedOver &&
-      !caller.grantedTabIds?.includes(tabId)
+      !claim.fullAccess &&
+      !this.grantedByUser(tabId, caller)
     )
   }
 
@@ -322,7 +345,11 @@ export class TabOwnership {
    */
   checkDrive(tabId: number, caller: TabCaller): DriveDecision {
     const claim = this.claims.get(tabId)
-    if (claim && !claim.mark && claim.ownerId === caller.id) {
+    if (claim && this.owns(claim, caller)) {
+      if (claim.fullAccess && this.grantedByUser(tabId, caller)) {
+        claim.handedOver = true
+        delete claim.fullAccess
+      }
       claim.lastUsedAt = this.now()
       return { ok: true, claimed: false }
     }
@@ -330,11 +357,14 @@ export class TabOwnership {
       claim && !claim.mark && this.blocks(claim, tabId, caller)
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
+    const handed = this.grantedByUser(tabId, caller)
     if (caller.fullAccess) {
-      this.claim(tabId, caller).handedOver = true
+      const next = this.claim(tabId, caller)
+      if (handed) next.handedOver = true
+      else next.fullAccess = true
       return { ok: true, claimed: true }
     }
-    if (caller.grantedTabIds?.includes(tabId)) {
+    if (handed) {
       const markedAt =
         this.handedBack.get(tabId)?.get(caller.id) ??
         (claim?.mark && claim.ownerId === caller.id
@@ -365,7 +395,12 @@ export class TabOwnership {
     if (this.heldByOther(tabId, caller)) return false
     this.renewGrant(tabId, caller.id)
     const claim = this.claims.get(tabId)
-    if (claim && !claim.mark && claim.ownerId === caller.id) {
+    if (
+      claim &&
+      !claim.mark &&
+      !claim.fullAccess &&
+      claim.ownerId === caller.id
+    ) {
       claim.lastUsedAt = this.now()
     } else {
       this.claim(tabId, caller).handedOver = true
@@ -408,13 +443,19 @@ export class TabOwnership {
     openerTabId?: number,
   ): ShowDecision {
     const claim = this.claims.get(tabId)
-    if (claim?.ownerId === caller.id && claim.mark !== 'released') {
+    if (
+      claim?.ownerId === caller.id &&
+      claim.mark !== 'released' &&
+      (!claim.fullAccess ||
+        caller.fullAccess === true ||
+        this.grantedByUser(tabId, caller))
+    ) {
       return { ok: true }
     }
     if (claim && !claim.mark && this.blocks(claim, tabId, caller)) {
       return { ok: false, reason: 'other-agent', claim }
     }
-    if (caller.grantedTabIds?.includes(tabId)) return { ok: true }
+    if (this.grantedByUser(tabId, caller)) return { ok: true }
     const opener =
       openerTabId === undefined ? undefined : this.claims.get(openerTabId)
     if (!claim && opener?.ownerId === caller.id && !opener.mark) {
@@ -484,10 +525,10 @@ export class TabOwnership {
    */
   mayClose(tabId: number, caller: TabCaller, currentUrl?: string): boolean {
     const claim = this.claims.get(tabId)
-    if (claim && !claim.mark && claim.ownerId === caller.id) return true
+    if (claim && this.owns(claim, caller)) return true
     if (this.heldByOther(tabId, caller)) return false
     const granted =
-      caller.fullAccess || (caller.grantedTabIds?.includes(tabId) ?? false)
+      caller.fullAccess === true || this.grantedByUser(tabId, caller)
     const entry = this.closeGrants.get(tabId)
     if (!entry) return granted
     if (entry.callerId !== caller.id) return granted
@@ -534,6 +575,15 @@ export class TabOwnership {
       return live === true
     }
     return true
+  }
+
+  /** A chat left Full access: claims made only for it are gone. */
+  endFullAccess(ownerId: string): void {
+    for (const [tabId, claim] of this.claims) {
+      if (claim.ownerId === ownerId && claim.fullAccess) {
+        this.claims.delete(tabId)
+      }
+    }
   }
 
   /** Ends unused close approvals of a caller whose run just finished. */
@@ -615,8 +665,9 @@ export class TabOwnership {
 /** How much a claim says about a tab; a replacement keeps the stronger one. */
 function claimStrength(claim: TabClaim): number {
   if (claim.mark) return claim.mark === 'handoff' ? 1 : 0
-  if (claim.handedOver) return 2
-  return 3
+  if (claim.fullAccess) return 2
+  if (claim.handedOver) return 3
+  return 4
 }
 
 /** One-line owner label for tab listings. */
