@@ -10,6 +10,7 @@ import {
   activeGoal,
   buildGoalToolSet,
   clearGoal,
+  continueBlockedGoal,
   finishGoal,
   type GoalStep,
   getGoal,
@@ -60,6 +61,20 @@ describe('conversation goals', () => {
       status: 'blocked',
       message: 'the card needs a 3-D Secure code',
     })
+  })
+
+  it('continues a blocked goal on the user’s next message, not a finished one', () => {
+    const id = 'goal-conversation-blocked-continue'
+    setGoal(id, 'book the flight')
+    finishGoal(id, 'blocked', 'log in please')
+    expect(continueBlockedGoal(id)).toMatchObject({ status: 'active' })
+    expect(activeGoal(id)?.text).toBe('book the flight')
+    expect(getGoal(id)?.message).toBeUndefined()
+
+    finishGoal(id, 'complete', 'done')
+    expect(continueBlockedGoal(id)).toBeUndefined()
+    expect(getGoal(id)?.status).toBe('complete')
+    clearGoal(id)
   })
 
   it('clears completely', () => {

@@ -45,6 +45,7 @@ import { formatUserMessage } from '../../agent/format-message'
 import {
   activeGoal,
   clearGoal,
+  continueBlockedGoal,
   finishGoal,
   GOAL_CONTINUE_MESSAGE,
   GOAL_MANUAL_RULE,
@@ -503,6 +504,9 @@ export class ChatService {
       // is admitted: a request refused with 409 must leave the goal alone.
       await this.startRun(request, () => {
         this.settleFailedGoal(request)
+        if (request.goal === undefined) {
+          continueBlockedGoal(request.conversationId)
+        }
         applyRequestGoal(request)
         this.admitAccessMode(request, savedMode)
       })

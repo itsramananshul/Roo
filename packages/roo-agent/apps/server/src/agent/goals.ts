@@ -97,6 +97,15 @@ export function resumeGoal(conversationId: string): GoalState | undefined {
   return setGoal(conversationId, goal.text)
 }
 
+/** The user's next message continues a goal that was blocked on them. */
+export function continueBlockedGoal(
+  conversationId: string,
+): GoalState | undefined {
+  const goal = states.get(conversationId)
+  if (goal?.status !== 'blocked') return undefined
+  return resumeGoal(conversationId)
+}
+
 export function finishGoal(
   conversationId: string,
   status: Exclude<GoalStatus, 'active' | 'paused'>,
