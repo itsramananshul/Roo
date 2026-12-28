@@ -1,12 +1,10 @@
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
-import {
-  isPrivateWindow,
-  type WindowInfo,
-} from '@roo/browser-core/core/windows'
+import type { WindowInfo } from '@roo/browser-core/core/windows'
 import { z } from 'zod/v4'
 import { waitForPagesClosed, watchPagesBeforeClose } from './close-wait'
 import { defineTool, errorResult, textResult } from './framework'
 import { formatDialogNote } from './page-ui-notes'
+import { visibleWindows } from './private-tabs'
 import { refuseClosingUserTabs, tabHeldByOther } from './tab-guard'
 
 const ACTIONS = ['list', 'create', 'close', 'activate'] as const
@@ -33,9 +31,7 @@ export const windows = defineTool({
   handler: async (args, ctx) => {
     switch (args.action) {
       case 'list': {
-        const all = (await ctx.session.windows.list()).filter((window) =>
-          visibleToCaller(ctx, window),
-        )
+        const all = await visibleWindows(ctx, await ctx.session.windows.list())
         return textResult(formatWindowList(all), {
           action: 'list',
           windows: all,
@@ -61,7 +57,7 @@ export const windows = defineTool({
         const listed = (await ctx.session.windows.list()).find(
           (entry) => entry.windowId === args.windowId,
         )
-        if (listed && !visibleToCaller(ctx, listed)) {
+        if (listed && !(await visibleWindows(ctx, [listed])).length) {
           return errorResult(
             `windows close: window ${args.windowId} not found.`,
           )
@@ -121,7 +117,7 @@ export const windows = defineTool({
         const listed = (await ctx.session.windows.list()).find(
           (entry) => entry.windowId === args.windowId,
         )
-        if (listed && !visibleToCaller(ctx, listed)) {
+        if (listed && !(await visibleWindows(ctx, [listed])).length) {
           return errorResult(
             `windows activate: window ${args.windowId} not found.`,
           )
@@ -137,14 +133,6 @@ export const windows = defineTool({
     }
   },
 })
-
-/** A private window is visible only to a chat started in it. */
-function visibleToCaller(
-  ctx: { defaultWindowId?: number },
-  window: WindowInfo,
-): boolean {
-  return !isPrivateWindow(window) || window.windowId === ctx.defaultWindowId
-}
 
 function formatWindowList(windows: WindowInfo[]): string {
   if (windows.length === 0) return 'No windows found.'
