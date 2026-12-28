@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import { Play, Plus, Square } from 'lucide-react'
-import { type FC, useMemo, useState } from 'react'
+import { type FC, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { RunResultDialog } from '@/components/ai-elements/run-result-dialog'
@@ -19,7 +19,11 @@ import {
 } from '@/modules/schedules/schedules.hooks'
 import { withStoppingNotice } from '@/modules/schedules/stoppingNotice'
 import { formatSchedule } from '@/screens/scheduled-tasks/ScheduledTaskCard'
-import { findRunWithJob } from './schedule-results.helpers'
+import {
+  findRunWithJob,
+  firstScheduleCardIds,
+  orderScheduleCardJobs,
+} from './schedule-results.helpers'
 
 dayjs.extend(relativeTime)
 
@@ -68,13 +72,17 @@ export const ScheduleResults: FC = () => {
   const viewingRun = findRunWithJob(jobRuns, jobs, viewingRunId)
 
   const latestRuns = useMemo(() => latestRunByJob(jobRuns), [jobRuns])
-  const displayedJobs = useMemo(
-    () =>
-      [...jobs]
-        .sort((a, b) => Number(b.enabled) - Number(a.enabled))
-        .slice(0, MAX_DISPLAY_COUNT),
-    [jobs],
-  )
+  // Keep the same rows while this page stays open, so pausing one does not
+  // move another job under the pointer. Opening the page again re-sorts them.
+  const cardOrder = useRef<string[] | null>(null)
+  const displayedJobs = useMemo(() => {
+    if (cardOrder.current === null && jobs.length > 0) {
+      cardOrder.current = firstScheduleCardIds(jobs, MAX_DISPLAY_COUNT)
+    }
+    return cardOrder.current
+      ? orderScheduleCardJobs(jobs, cardOrder.current)
+      : []
+  }, [jobs])
 
   const openSchedules = () => navigate('/scheduled')
 

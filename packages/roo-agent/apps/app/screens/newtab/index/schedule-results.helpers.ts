@@ -11,6 +11,29 @@ export function countRunningRuns(runs: readonly ScheduledJobRun[]): number {
   return runs.filter((run) => run.status === 'running').length
 }
 
+/** The jobs the home card shows when it opens: active first, then paused. */
+export function firstScheduleCardIds(
+  jobs: readonly ScheduledJob[],
+  max: number,
+): string[] {
+  return [...jobs]
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled))
+    .slice(0, max)
+    .map((job) => job.id)
+}
+
+/** The remembered card jobs that still exist, in the same order. */
+export function orderScheduleCardJobs(
+  jobs: readonly ScheduledJob[],
+  ids: readonly string[],
+): ScheduledJob[] {
+  const byId = new Map(jobs.map((job) => [job.id, job]))
+  return ids.flatMap((id) => {
+    const job = byId.get(id)
+    return job ? [job] : []
+  })
+}
+
 /** Pick the runs the home widget shows: all in-flight runs first, then the most
  * recent finished runs to fill up to `max`. When running runs already meet
  * `max`, every running run is kept (so nothing in-flight is hidden) and no

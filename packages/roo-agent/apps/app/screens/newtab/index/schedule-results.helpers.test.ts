@@ -6,6 +6,8 @@ import type {
 import {
   countRunningRuns,
   findRunWithJob,
+  firstScheduleCardIds,
+  orderScheduleCardJobs,
   selectDisplayedRuns,
 } from './schedule-results.helpers'
 
@@ -62,6 +64,33 @@ describe('selectDisplayedRuns', () => {
     const runs = [run('r1', 'missing', 'completed', '2026-06-10T10:00:00.000Z')]
 
     expect(selectDisplayedRuns(runs, jobs, 3)[0].job).toBeUndefined()
+  })
+})
+
+describe('the home Schedules card order', () => {
+  it('keeps a paused job in its row instead of sliding the next one in', () => {
+    const five = [1, 2, 3, 4, 5].map((n) => job(`j${n}`, `Task ${n}`))
+    const order = firstScheduleCardIds(five, 4)
+    expect(order).toEqual(['j1', 'j2', 'j3', 'j4'])
+
+    const paused = five.map((item) =>
+      item.id === 'j2' ? { ...item, enabled: false } : item,
+    )
+    const shown = orderScheduleCardJobs(paused, order).slice(0, 4)
+    expect(shown.map((item) => item.name)).toEqual([
+      'Task 1',
+      'Task 2',
+      'Task 3',
+      'Task 4',
+    ])
+  })
+
+  it('puts active jobs first when the page opens', () => {
+    const mixed = [
+      { ...job('paused', 'Paused'), enabled: false },
+      job('active', 'Active'),
+    ]
+    expect(firstScheduleCardIds(mixed, 4)).toEqual(['active', 'paused'])
   })
 })
 
