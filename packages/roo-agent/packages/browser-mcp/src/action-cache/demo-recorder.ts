@@ -35,6 +35,8 @@ const MAX_STEPS = 300
 const MAX_VALUE_CHARS = 100_000
 /** Caps all values in one recording, so long text cannot grow unbounded. */
 const MAX_TOTAL_VALUE_CHARS = 500_000
+/** As much of a name as a step keeps. */
+const MAX_NAME_CHARS = 200
 /** Room for the value with JSON escapes plus the rest of the event. */
 const MAX_PAYLOAD_CHARS = 6 * MAX_VALUE_CHARS + 4_000
 
@@ -64,6 +66,28 @@ export interface DemoStep {
   label: string
 }
 
+/**
+ * Runs on an element: its name as far as a page script can tell. Replay compares
+ * the browser's own name; see DemoRecording.handle.
+ */
+export const NAME_FN = `function(){
+  var el=this;
+  function txt(s){return String(s||'').replace(/\\s+/g,' ').trim()}
+  var lb=el.getAttribute&&el.getAttribute('aria-labelledby');
+  var root=el.getRootNode?el.getRootNode():null;if(!root||!root.getElementById)root=document;
+  if(lb){var parts=lb.split(/\\s+/).map(function(id){var n=root.getElementById(id);return n?n.textContent:''});var j=txt(parts.join(' '));if(j)return j}
+  var a=el.getAttribute&&el.getAttribute('aria-label');if(a)return txt(a);
+  if(el.labels&&el.labels.length)return txt(el.labels[0].innerText||el.labels[0].textContent);
+  var t=el.localName;
+  if(t==='input'||t==='textarea'||t==='select'){
+    if(['button','submit','reset'].indexOf(String(el.type).toLowerCase())>=0&&el.value)return txt(el.value);
+    return txt(el.getAttribute('placeholder')||el.getAttribute('title')||'');
+  }
+  var inner=txt(el.innerText||el.textContent);if(inner)return inner.slice(0,200);
+  var img=el.querySelector&&el.querySelector('img[alt]');if(img)return txt(img.getAttribute('alt'));
+  return txt(el.getAttribute&&el.getAttribute('title'));
+}`
+
 /** Runs in the page's isolated world; `%BINDING%` is the binding's name. */
 const CAPTURE_SCRIPT = `(function(){
   if(window.__rooDemoInstalled)return;window.__rooDemoInstalled=true;
@@ -86,20 +110,8 @@ const CAPTURE_SCRIPT = `(function(){
     if(el.isContentEditable)return 'textbox';
     return '';
   }
-  function name(el){
-    var a=el.getAttribute&&el.getAttribute('aria-label');if(a)return txt(a);
-    var lb=el.getAttribute&&el.getAttribute('aria-labelledby');
-    if(lb){var parts=lb.split(/\\s+/).map(function(id){var n=document.getElementById(id);return n?n.textContent:''});var j=txt(parts.join(' '));if(j)return j}
-    if(el.labels&&el.labels.length)return txt(el.labels[0].innerText||el.labels[0].textContent);
-    var t=el.localName;
-    if(t==='input'||t==='textarea'||t==='select'){
-      if(['button','submit','reset'].indexOf(String(el.type).toLowerCase())>=0&&el.value)return txt(el.value);
-      return txt(el.getAttribute('placeholder')||el.getAttribute('title')||'');
-    }
-    var inner=txt(el.innerText||el.textContent);if(inner)return inner.slice(0,200);
-    var img=el.querySelector&&el.querySelector('img[alt]');if(img)return txt(img.getAttribute('alt'));
-    return txt(el.getAttribute&&el.getAttribute('title'));
-  }
+  var nameOf=(${NAME_FN});
+  function name(el){return nameOf.call(el)}
   function textLike(el){
     if(!el||el.nodeType!==1)return false;
     if(el.isContentEditable)return true;
@@ -207,7 +219,7 @@ export function parseDemoEvent(payload: string): DemoEvent | null {
     type,
     url: str(raw.url, 2000) ?? '',
     role: str(raw.role, 64),
-    name: str(raw.name, 200),
+    name: str(raw.name, MAX_NAME_CHARS),
     css: str(raw.css, 1000),
     xpath: str(raw.xpath, 1000),
     text: str(raw.text, 120),
@@ -354,12 +366,15 @@ function liveLocatorExpression(
   })()`
 }
 
-/** The page's live role/name for the element a CSS selector finds, if any. */
+/**
+ * The page's live role/name for the element a CSS selector finds, if any, and
+ * what NAME_FN says of it now.
+ */
 async function liveIdentity(
   session: ProtocolApi,
   css: string,
   rootPath?: DemoEvent['rootPath'],
-): Promise<{ role: string; name: string } | undefined> {
+): Promise<{ role: string; name: string; scriptName?: string } | undefined> {
   const found = await session.Runtime.evaluate({
     expression: liveLocatorExpression(css, rootPath),
   })
@@ -368,9 +383,16 @@ async function liveIdentity(
   try {
     const described = await session.DOM.describeNode({ objectId })
     const backendNodeId = described.node?.backendNodeId
-    return typeof backendNodeId === 'number'
-      ? await axIdentity(session, backendNodeId)
-      : undefined
+    if (typeof backendNodeId !== 'number') return undefined
+    const identity = await axIdentity(session, backendNodeId)
+    if (!identity) return undefined
+    const named = await session.Runtime.callFunctionOn({
+      functionDeclaration: NAME_FN,
+      objectId,
+      returnByValue: true,
+    }).catch(() => undefined)
+    const scriptName = str(named?.result?.value, MAX_NAME_CHARS)
+    return { ...identity, ...(scriptName !== undefined && { scriptName }) }
   } finally {
     await session.Runtime.releaseObject({ objectId }).catch(() => {})
   }
@@ -456,8 +478,9 @@ export class DemoRecording {
     if (!event) return
     // The accessibility tree is what replay validates against, so take its
     // role. Its name is read after the click, when a button may already say
-    // something new (Follow became Following); keep the name the script read
-    // at the click, and use the live one only when it could read none.
+    // something new (Follow became Following). The script read a name at the
+    // click, but not always the one the browser gives. So the browser's name
+    // counts while the script still reads the same as it did at the click.
     if (event.css && event.type !== 'press') {
       const live = await liveIdentity(
         this.session,
@@ -465,7 +488,10 @@ export class DemoRecording {
         event.rootPath,
       ).catch(() => undefined)
       if (live?.role) event.role = live.role
-      if (!event.name?.trim() && live?.name) event.name = live.name
+      const isUnchanged = live?.scriptName === event.name
+      if (live && (isUnchanged || (!event.name?.trim() && live.name))) {
+        event.name = live.name
+      }
     }
     appendDemoEvent(this.steps, event)
   }

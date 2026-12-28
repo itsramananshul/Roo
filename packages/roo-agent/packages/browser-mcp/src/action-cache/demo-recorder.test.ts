@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { parseHTML } from 'linkedom'
 import {
   actionFromEvent,
   appendDemoEvent,
@@ -8,6 +9,7 @@ import {
   captureScript,
   DemoRecording,
   type DemoStep,
+  NAME_FN,
   parseDemoEvent,
 } from './demo-recorder'
 
@@ -305,72 +307,126 @@ describe('keys that change fields and click', () => {
   })
 })
 
-describe('a demonstrated click on a button whose label changes', () => {
-  it('keeps the label the button had when it was clicked', async () => {
-    let onBinding:
-      | ((params: { name: string; payload: string }) => void)
-      | undefined
-    let binding = ''
-    const session = {
-      Runtime: {
-        enable: async () => {},
-        addBinding: async ({ name }: { name: string }) => {
-          binding = name
-        },
-        removeBinding: async () => {},
-        evaluate: async ({ expression }: { expression: string }) =>
-          expression === 'location.href'
-            ? { result: { value: PAGE } }
-            : { result: { objectId: 'button' } },
-        releaseObject: async () => ({}),
+/**
+ * Records one click on `html`'s button, which the page may change before the
+ * recorder gets to look at it. `axName` is the browser's name for it by then.
+ */
+async function recordClick(
+  html: string,
+  axName: string,
+  change: (button: Element) => void = () => {},
+) {
+  const { document, window } = parseHTML(
+    `<!doctype html><html><body>${html}</body></html>`,
+  )
+  const button = document.querySelector('button') as Element
+  const inPage = (code: string) =>
+    new Function('document', 'window', `return (${code})`)(document, window)
+  let onBinding:
+    | ((params: { name: string; payload: string }) => void)
+    | undefined
+  let binding = ''
+  const session = {
+    Runtime: {
+      enable: async () => {},
+      addBinding: async ({ name }: { name: string }) => {
+        binding = name
       },
-      DOM: { describeNode: async () => ({ node: { backendNodeId: 7 } }) },
-      Accessibility: {
-        getPartialAXTree: async () => ({
-          nodes: [
-            {
-              backendNodeId: 7,
-              role: { value: 'button' },
-              name: { value: 'Following' },
-            },
-          ],
-        }),
-      },
-      Page: {
-        addScriptToEvaluateOnNewDocument: async () => ({ identifier: 's' }),
-        removeScriptToEvaluateOnNewDocument: async () => ({}),
-      },
-    } as unknown as ProtocolApi
-    const browser = {
-      pages: { getSession: async () => ({ session }) },
-      pageUi: {
-        onPageEvent: (
-          _page: number,
-          _event: string,
-          callback: (params: { name: string; payload: string }) => void,
-        ) => {
-          onBinding = callback
-          return () => {}
-        },
-      },
-    } as unknown as BrowserSession
-    const recording = await DemoRecording.start(browser, 1)
-    onBinding?.({
-      name: binding,
-      payload: JSON.stringify({
-        type: 'click',
-        url: PAGE,
-        role: 'button',
-        name: 'Follow',
-        css: '#follow',
-        xpath: '/html[1]/body[1]/button[1]',
-        tag: 'button',
+      removeBinding: async () => {},
+      evaluate: async ({ expression }: { expression: string }) =>
+        expression === 'location.href'
+          ? { result: { value: PAGE } }
+          : { result: { objectId: 'button' } },
+      callFunctionOn: async (call: { functionDeclaration: string }) => ({
+        result: { value: inPage(call.functionDeclaration).call(button) },
       }),
-    })
-    const steps = await recording.stop()
-    expect(steps.map((step) => step.label)).toContain('Click button "Follow"')
-    expect(steps.map((step) => step.label)).not.toContain(
-      'Click button "Following"',
+      releaseObject: async () => ({}),
+    },
+    DOM: { describeNode: async () => ({ node: { backendNodeId: 7 } }) },
+    Accessibility: {
+      getPartialAXTree: async () => ({
+        nodes: [
+          {
+            backendNodeId: 7,
+            role: { value: 'button' },
+            name: { value: axName },
+          },
+        ],
+      }),
+    },
+    Page: {
+      addScriptToEvaluateOnNewDocument: async () => ({ identifier: 's' }),
+      removeScriptToEvaluateOnNewDocument: async () => ({}),
+    },
+  } as unknown as ProtocolApi
+  const browser = {
+    pages: { getSession: async () => ({ session }) },
+    pageUi: {
+      onPageEvent: (
+        _page: number,
+        _event: string,
+        callback: (params: { name: string; payload: string }) => void,
+      ) => {
+        onBinding = callback
+        return () => {}
+      },
+    },
+  } as unknown as BrowserSession
+  const recording = await DemoRecording.start(browser, 1)
+  const name = inPage(NAME_FN).call(button)
+  change(button)
+  onBinding?.({
+    name: binding,
+    payload: JSON.stringify({
+      type: 'click',
+      url: PAGE,
+      role: 'button',
+      name,
+      css: 'button',
+      xpath: '/html[1]/body[1]/button[1]',
+      tag: 'button',
+    }),
+  })
+  return (await recording.stop()).at(-1)?.action.locator
+}
+
+describe('the name of a demonstrated click', () => {
+  it('is the one replay will compare, the name the browser gives', async () => {
+    const badge = '<button>Inbox <span aria-hidden="true">3</span></button>'
+    expect((await recordClick(badge, 'Inbox'))?.name).toBe('Inbox')
+    // Replay goes by the text of an element the browser has no name for.
+    const unnamed = '<button><span aria-hidden="true">+</span></button>'
+    expect((await recordClick(unnamed, ''))?.name).toBe('')
+  })
+
+  it('stays the label the button had when the click changes it', async () => {
+    for (const [before, after] of [
+      ['Follow', 'Following'],
+      ['Mute', 'Unmute'],
+    ]) {
+      const locator = await recordClick(
+        `<button>${before}</button>`,
+        after,
+        (button) => {
+          button.textContent = after
+        },
+      )
+      expect(locator?.name).toBe(before)
+    }
+  })
+
+  it('goes by aria-labelledby first, also inside a shadow root', () => {
+    const { document, window } = parseHTML(
+      '<!doctype html><html><body><my-app></my-app></body></html>',
     )
+    const host = document.querySelector('my-app') as HTMLElement
+    const root = host.attachShadow({ mode: 'open' })
+    root.innerHTML =
+      '<b id="what">Delete photo</b><button aria-label="Delete" aria-labelledby="what">x</button>'
+    const nameOf = new Function('document', 'window', `return (${NAME_FN})`)(
+      document,
+      window,
+    )
+    expect(nameOf.call(root.querySelector('button'))).toBe('Delete photo')
   })
 })
