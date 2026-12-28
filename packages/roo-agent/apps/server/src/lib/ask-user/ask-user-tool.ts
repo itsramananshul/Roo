@@ -274,7 +274,6 @@ async function handOverPage(
   }
   return {
     watch: (page, everyMs, on) => {
-      if (page.tabId === undefined) return
       stopWatching = watchTab(ctx.session, page, everyMs, {
         closed: on.closed,
         moved: (page) => {
@@ -354,7 +353,9 @@ function watchTab(
       // Also a page Roo does not list, such as an extension's, is still open.
       const tabs = await session.pages.list({ includeHidden: true })
       if (isStopped) return
-      const tab = tabs.find((tab) => tab.tabId === tabId)
+      const tab = tabs.find((tab) =>
+        tabId === undefined ? tab.pageId === start.pageId : tab.tabId === tabId,
+      )
       missed = tab ? 0 : missed + 1
       if (tab && tabId !== shownTabId) {
         shownTabId = tabId
