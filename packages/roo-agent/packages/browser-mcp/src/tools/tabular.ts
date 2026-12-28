@@ -81,6 +81,15 @@ export function toCsv(
   return lines.length ? `${lines.join('\r\n')}\r\n` : ''
 }
 
+/** UTF-8 bytes with a byte-order mark, which Excel needs to read accents right. */
+export function encodeCsv(csv: string): Uint8Array {
+  const body = new TextEncoder().encode(csv)
+  const bytes = new Uint8Array(body.length + 3)
+  bytes.set([0xef, 0xbb, 0xbf])
+  bytes.set(body, 3)
+  return bytes
+}
+
 /** Excel rejects sheet names over 31 chars or containing []:*?/\ and duplicates. */
 export function sanitizeSheetNames(names: string[]): string[] {
   const used = new Set<string>()

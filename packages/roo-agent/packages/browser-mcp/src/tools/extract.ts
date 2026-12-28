@@ -25,7 +25,7 @@ import {
   writeTempToolOutputFile,
 } from './output-file'
 import { getPageMonitor } from './page-monitor'
-import { buildXlsx, previewTable, toCsv } from './tabular'
+import { buildXlsx, encodeCsv, previewTable, toCsv } from './tabular'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -527,7 +527,11 @@ async function writeExtractOutput(
     suffix = '',
   ) => {
     const bytes =
-      typeof content === 'string' ? encoder.encode(content) : content
+      typeof content === 'string'
+        ? extension === 'csv'
+          ? encodeCsv(content)
+          : encoder.encode(content)
+        : content
     if (filename) {
       return writeNamedToolOutputFile({
         filename: `${filename}${suffix}`,

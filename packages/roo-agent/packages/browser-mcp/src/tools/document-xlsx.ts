@@ -1,7 +1,13 @@
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeNamedToolOutputFile } from './output-file'
-import { buildXlsx, type CellValue, sanitizeSheetNames, toCsv } from './tabular'
+import {
+  buildXlsx,
+  type CellValue,
+  encodeCsv,
+  sanitizeSheetNames,
+  toCsv,
+} from './tabular'
 
 /**
  * Spreadsheet deliverables: `document_xlsx` (multi-sheet Excel workbook) and
@@ -138,7 +144,7 @@ export const document_csv = defineTool({
     const csv = toCsv(args.header, args.rows as CellValue[][], {
       neutralizeFormulas: true,
     })
-    const bytes = new TextEncoder().encode(csv)
+    const bytes = encodeCsv(csv)
     const path = await writeNamedToolOutputFile({
       filename: args.filename ?? 'data',
       extension: 'csv',
