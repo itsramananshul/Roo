@@ -35,6 +35,19 @@ describe('the features page in the settings menu', () => {
   )
 })
 
+describe('the AI chats page in the settings menu', () => {
+  it('is called AI chats and is not found by “council”', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <SettingsSidebar />
+      </MemoryRouter>,
+    )
+    expect(html).toMatch(/href="\/settings\/chat"(?:(?!<\/a>).)*AI chats/)
+    expect(html).not.toContain('Council')
+    expect(filterSettingsSections(settingsSections, 'council')).toEqual([])
+  })
+})
+
 describe('the personalize page in the settings menu', () => {
   it('can be opened from Settings and found by searching', () => {
     const html = renderToStaticMarkup(
