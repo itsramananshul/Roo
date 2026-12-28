@@ -290,26 +290,34 @@ function resolveTarget(t) {
 // Controls whose value is their state, so a press may change it. What a row,
 // cell or text shows is its content: another value there is another item.
 var STATE_ROLES = ['AXButton', 'AXCheckBox', 'AXRadioButton', 'AXPopUpButton', 'AXMenuButton', 'AXDisclosureTriangle'];
-function countsAlong(el, path) {
-  var out = [];
+function placeOf(el, path) {
+  var out = [], kids = [];
   for (var i = 0; i < path.length; i++) {
-    var kids = children(el);
+    kids = children(el);
     out.push(kids.length);
     if (path[i] >= kids.length) return null;
     el = kids[path[i]];
   }
-  return { el: el, counts: out.join() };
+  // The texts next to it, such as the name in the same row. Other controls may
+  // change with it, like the rest of a radio group.
+  for (var j = 0; j < kids.length && j < 40; j++) {
+    if (j === path[path.length - 1]) continue;
+    var beside = info(kids[j]);
+    if (STATE_ROLES.indexOf(beside.role) < 0) out.push(label(beside));
+  }
+  return { el: el, around: JSON.stringify(out) };
 }
 // Runs act and adds the label the element has now, if only its value named it.
-// Not when it is another element, or a list on the way to it got longer or
-// shorter: apps reuse the elements of a list for other items.
+// Not when it is another element, a list on the way to it got longer or
+// shorter, or other texts stand beside it: apps reuse the elements of a list
+// for other items.
 function withNewLabel(t, path, act) {
-  var before = !namedLabel(t.info) && STATE_ROLES.indexOf(t.info.role) >= 0 ? countsAlong(t.root, path) : null;
+  var before = !namedLabel(t.info) && STATE_ROLES.indexOf(t.info.role) >= 0 ? placeOf(t.root, path) : null;
   var done = act();
   if (!before || done.error || done.unanswered) return done;
   delay(0.05);
-  var after = countsAlong(t.root, path);
-  if (after && after.counts === before.counts && $.CFEqual(after.el, t.el)) done.label = label(info(after.el));
+  var after = placeOf(t.root, path);
+  if (after && after.around === before.around && $.CFEqual(after.el, t.el)) done.label = label(info(after.el));
   return done;
 }
 function activate(pid) {
