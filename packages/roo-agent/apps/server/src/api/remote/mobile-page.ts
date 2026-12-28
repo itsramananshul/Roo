@@ -533,6 +533,7 @@ ${REMOTE_STREAM_SCRIPT}
     conversations: [],
     searchMatched: null,  // ids the computer found for the text in the search box
     searching: false,
+    searchFailed: false,
     runningIds: {},
     openGroups: {},
     openSteps: {},
@@ -1366,17 +1367,20 @@ ${REMOTE_STREAM_SCRIPT}
     clearTimeout(searchTimer);
     S.searchMatched = null;
     S.searching = !!query;
+    S.searchFailed = false;
     renderDrawerList();
     if (!query) return;
     searchTimer = setTimeout(async function(){
       var matched = {};
+      var failed = false;
       try {
         var data = await api('/remote/api/conversations?q=' + encodeURIComponent(query));
         ((data && data.conversations) || []).forEach(function(conv){ matched[conv.id] = true; });
-      } catch (error) {}
+      } catch (error) { failed = true; }
       if (query !== searchQuery()) return;
       S.searchMatched = matched;
       S.searching = false;
+      S.searchFailed = failed;
       renderDrawerList();
     }, 250);
   }
@@ -1401,6 +1405,7 @@ ${REMOTE_STREAM_SCRIPT}
       if (group !== lastGroup) { html += '<div class="group-label">' + esc(group) + '</div>'; lastGroup = group; }
       html += convRow(conv);
     }
+    if (query && S.searchFailed) html = '<div class="drawer-empty">Couldn’t search your messages. Only titles were searched.</div>' + html;
     if (!html) html = '<div class="drawer-empty">' + (query ? (S.searching ? 'Searching…' : 'No conversations match.') : 'No conversations yet.') + '</div>';
     $('drawerList').innerHTML = html;
   }

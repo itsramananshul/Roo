@@ -57,6 +57,7 @@ async function openPhone(
     sent: [] as Array<Record<string, unknown>>,
     calls: [] as string[],
     steer: undefined as Promise<Response> | undefined,
+    failSearch: false,
   }
   const conversation = () => ({
     id: CHAT,
@@ -101,6 +102,7 @@ async function openPhone(
       return Response.json({ requests: server.asks })
     }
     if (path.indexOf('/conversations?') === 0) {
+      if (server.failSearch) throw new TypeError('Failed to fetch')
       const query = new URLSearchParams(path.split('?')[1]).get('q') ?? ''
       const words = query.toLowerCase().split(/\s+/).filter(Boolean)
       const userText = server.messages
@@ -379,6 +381,26 @@ describe('searching conversations on the phone', () => {
     expect(phone.document.getElementById('drawerList')?.textContent).toBe(
       'No conversations match.',
     )
+  })
+})
+
+describe('a search the computer did not answer', () => {
+  it('says that only titles were searched', async () => {
+    const phone = await openPhone()
+    phone.server.failSearch = true
+    await phone.click('#menuBtn')
+    const search = phone.document.getElementById('search') as HTMLInputElement
+    const type = async (text: string) => {
+      search.value = text
+      search.dispatchEvent(new phone.window.Event('input', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 320))
+      return phone.document.getElementById('drawerList')?.textContent
+    }
+    expect(await type('hi')).toContain('Only titles were searched')
+    expect(await type('lisbon')).not.toContain('No conversations match.')
+
+    phone.server.failSearch = false
+    expect(await type('hi')).not.toContain('Only titles were searched')
   })
 })
 
