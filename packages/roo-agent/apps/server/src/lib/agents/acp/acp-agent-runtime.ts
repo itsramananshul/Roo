@@ -52,6 +52,11 @@ import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
 import { errorChain, markAgentError, markAgentErrors } from './agent-errors'
 import { AgentPermissions, type AgentPermissionTurn } from './agent-permissions'
 import {
+  type AcpBackgroundReply,
+  agentConversationText,
+  ObservedAcpSessionStore,
+} from './background-replies'
+import {
   forgetOpenCodeStarts,
   type OpenCodeAsking,
   startOpenCodeAsking,
@@ -196,6 +201,9 @@ interface AcpTurnContext {
 // session loses the CLI's own context. `idleTimeoutMs` remains overridable for
 // tests that need deterministic teardown.
 const DEFAULT_IDLE_TIMEOUT_MS = 0
+
+/** Quiet after a late ACP reply update before it is shown as a new message. */
+const BACKGROUND_REPLY_DEBOUNCE_MS = 400
 
 /**
  * Resource bound on warm agent processes that are not running a turn.
@@ -367,11 +375,28 @@ export class AcpAgentRuntime {
    */
   private readonly refusedAccounts = new Set<string>()
   /** Records of the chats that must not be written to `stateDir`. */
-  private readonly unsaved = new UnsavedSessionStore()
+  private readonly unsaved: UnsavedSessionStore
   /** Records of all other chats. */
   private readonly saved: AcpSessionStore
   /** By agent id; aborted once that agent is deleted (see deleteAgent). */
   private readonly deletions = new Map<string, AbortController>()
+  private readonly backgroundListeners = new Set<
+    (reply: AcpBackgroundReply) => void
+  >()
+  private readonly backgroundBaselines = new Map<string, string>()
+  private readonly backgroundPending = new Map<
+    string,
+    { text: string; current: string }
+  >()
+  private readonly backgroundTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >()
+  private readonly latestSessionRecords = new Map<string, AcpSessionRecord>()
+  private readonly sessionInfo = new Map<
+    string,
+    { agentId: string; conversationId: string }
+  >()
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -396,7 +421,13 @@ export class AcpAgentRuntime {
     this.rooDir = options.rooDir ?? getDataDir()
     this.stateDir =
       options.stateDir ?? join(this.rooDir, 'agents', 'acp-sessions')
-    this.saved = createFileSessionStore({ stateDir: this.stateDir })
+    this.saved = new ObservedAcpSessionStore(
+      createFileSessionStore({ stateDir: this.stateDir }),
+      (record) => this.observeSessionRecord(record),
+    )
+    this.unsaved = new UnsavedSessionStore((record) =>
+      this.observeSessionRecord(record),
+    )
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.maxIdleSessions = options.maxIdleSessions ?? MAX_IDLE_ACP_SESSIONS
     this.stallTimeoutMs = options.stallTimeoutMs ?? ACP_STALL_TIMEOUT_MS
@@ -423,6 +454,11 @@ export class AcpAgentRuntime {
     if (this.activeTurns.has(sessionKey)) {
       throw new AcpAgentSessionBusyError()
     }
+    this.flushBackgroundReply(sessionKey)
+    this.sessionInfo.set(sessionKey, {
+      agentId: input.agent.id,
+      conversationId: input.conversationId,
+    })
     this.activeTurns.add(sessionKey)
     let tell: ((message: string) => void) | undefined
     const endPermissions = this.permissions.begin(sessionKey, {
@@ -563,6 +599,7 @@ export class AcpAgentRuntime {
       return releaseOnEnd(stream, () => {
         endPermissions()
         this.endTurn(sessionKey)
+        this.captureBackgroundBaseline(sessionKey)
         const active = this.sessions.get(sessionKey)
         if (active) this.scheduleIdleClose(sessionKey, active)
         this.evictIdleSessions()
@@ -806,6 +843,10 @@ export class AcpAgentRuntime {
     if (this.activeTurns.has(sessionKey) || this.warming.has(sessionKey)) return
     // Only a message can tell that the user has signed in again.
     if (this.refusedAccounts.has(sessionKey)) return
+    this.sessionInfo.set(sessionKey, {
+      agentId: input.agent.id,
+      conversationId: input.conversationId,
+    })
 
     let createdSession = false
     const setup = newSetup()
@@ -934,6 +975,90 @@ export class AcpAgentRuntime {
     return input.persist === false ? this.unsaved : this.saved
   }
 
+  /**
+   * Called with what an ACP agent said after its turn had already ended, such
+   * as the answer to a background task. Returns an unsubscribe function.
+   */
+  subscribeBackgroundReplies(
+    listener: (reply: AcpBackgroundReply) => void,
+  ): () => void {
+    this.backgroundListeners.add(listener)
+    return () => {
+      this.backgroundListeners.delete(listener)
+    }
+  }
+
+  private observeSessionRecord(record: AcpSessionRecord): void {
+    const sessionKey =
+      typeof record.name === 'string' && record.name ? record.name : undefined
+    if (!sessionKey) return
+    this.latestSessionRecords.set(sessionKey, record)
+    if (this.activeTurns.has(sessionKey)) return
+    const baseline = this.backgroundBaselines.get(sessionKey)
+    if (baseline === undefined) return
+    const current = agentConversationText(record)
+    if (!current.startsWith(baseline)) {
+      this.backgroundBaselines.set(sessionKey, current)
+      return
+    }
+    const added = current.slice(baseline.length)
+    if (!added) return
+    this.backgroundPending.set(sessionKey, { text: added, current })
+    const existing = this.backgroundTimers.get(sessionKey)
+    if (existing) clearTimeout(existing)
+    const timer = setTimeout(
+      () => this.flushBackgroundReply(sessionKey),
+      BACKGROUND_REPLY_DEBOUNCE_MS,
+    )
+    timer.unref?.()
+    this.backgroundTimers.set(sessionKey, timer)
+  }
+
+  private captureBackgroundBaseline(sessionKey: string): void {
+    const record = this.latestSessionRecords.get(sessionKey)
+    if (record) {
+      this.backgroundBaselines.set(sessionKey, agentConversationText(record))
+    } else {
+      this.backgroundBaselines.delete(sessionKey)
+    }
+    this.backgroundPending.delete(sessionKey)
+    const timer = this.backgroundTimers.get(sessionKey)
+    if (timer) clearTimeout(timer)
+    this.backgroundTimers.delete(sessionKey)
+  }
+
+  private flushBackgroundReply(sessionKey: string): void {
+    const timer = this.backgroundTimers.get(sessionKey)
+    if (timer) clearTimeout(timer)
+    this.backgroundTimers.delete(sessionKey)
+    const pending = this.backgroundPending.get(sessionKey)
+    if (!pending) return
+    this.backgroundPending.delete(sessionKey)
+    this.backgroundBaselines.set(sessionKey, pending.current)
+    const text = pending.text.trim()
+    if (!text) return
+    const info = this.sessionInfo.get(sessionKey)
+    if (!info) return
+    for (const listener of [...this.backgroundListeners]) {
+      try {
+        listener({ ...info, text })
+      } catch (error) {
+        logger.warn('Background ACP reply listener failed', {
+          agentId: info.agentId,
+          conversationId: info.conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+  }
+
+  private forgetBackgroundReplies(sessionKey: string): void {
+    this.captureBackgroundBaseline(sessionKey)
+    this.backgroundBaselines.delete(sessionKey)
+    this.latestSessionRecords.delete(sessionKey)
+    this.sessionInfo.delete(sessionKey)
+  }
+
   async close(
     agentId: string,
     conversationId: string,
@@ -954,7 +1079,10 @@ export class AcpAgentRuntime {
       await session.provider.close('close', options)
       return true
     } finally {
-      if (options.discardPersistentState) this.unsaved.delete(sessionKey)
+      if (options.discardPersistentState) {
+        this.unsaved.delete(sessionKey)
+        this.forgetBackgroundReplies(sessionKey)
+      }
     }
   }
 
