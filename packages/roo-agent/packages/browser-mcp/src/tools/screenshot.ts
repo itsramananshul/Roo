@@ -163,6 +163,11 @@ function captureNote(
   return pagePixelsNote(size, shown, region ?? 'viewport')
 }
 
+/** Says which lazy-loaded pictures a full-page picture could not include. */
+function lazyPicturesNote(count: number): string {
+  return `${count} lazy-loaded picture(s) were not loaded when this full-page screenshot was taken, so their places may be blank. Scroll down to load them before taking the picture again.`
+}
+
 /** Tells the agent why small text in a very long page may be unreadable. */
 function shrunkNote(
   shrunk: NonNullable<ScreenshotCaptureResult['shrunk']>,
@@ -244,6 +249,14 @@ export const screenshot = defineTool({
         ...(result.shrunk
           ? [{ type: 'text' as const, text: shrunkNote(result.shrunk) }]
           : []),
+        ...(result.unloadedLazyImages
+          ? [
+              {
+                type: 'text' as const,
+                text: lazyPicturesNote(result.unloadedLazyImages),
+              },
+            ]
+          : []),
         ...(note ? [{ type: 'text' as const, text: note }] : []),
       ],
       structuredContent: {
@@ -252,6 +265,9 @@ export const screenshot = defineTool({
         bytes: bytes.length,
         ...(layoutUnknown && { layoutUnknown: true }),
         ...(result.shrunk && { shrunk: result.shrunk }),
+        ...(result.unloadedLazyImages && {
+          unloadedLazyImages: result.unloadedLazyImages,
+        }),
         ...(result.annotations.length > 0 && {
           annotations: result.annotations,
         }),
