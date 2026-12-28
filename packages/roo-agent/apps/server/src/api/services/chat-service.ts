@@ -281,7 +281,11 @@ export interface ChatServiceDeps {
   runStates?: RunStateStore
   /** Puts what Roo itself says into the result of the scheduled run. */
   tellScheduledRun?: (conversationId: string, markdown: string) => void
+  /** How long the run of a late answer stays; see lateReplyStream. */
+  lateReplyViewMs?: number
 }
+
+const LATE_REPLY_VIEW_MS = 2_000
 
 /** Publishes a run's transcript; see StartConversationRunInput. */
 type UpdateMessages = Parameters<StartConversationRunInput['createStream']>[2]
@@ -335,20 +339,24 @@ export class ChatService {
   private acpRuntime: AcpRuntimePort | undefined
   private backgroundRepliesAttached = false
   private readonly acpMessages = new Map<string, UIMessage[]>()
-  private readonly acpBackgroundContexts = new Map<
+  /**
+   * By agent and conversation: what a late answer of that agent is shown and
+   * saved with. `shown` characters of answer `replyId` were shown already, and
+   * message `messageId` holds those from `from` on.
+   */
+  private readonly lateReplies = new Map<
     string,
     {
-      persist: boolean
-      savedAs: {
-        id: string
-        targetType: 'claude' | 'codex' | 'custom'
-        origin?: 'sidepanel' | 'newtab'
-        agentId: string
-        modelId?: string
-      }
+      request: AcpChatRequest
+      savedAs: Omit<SaveConversationInput, 'messages'>
+      replyId?: string
+      messageId: string
+      from: number
+      shown: number
     }
   >()
-  private readonly acpBackgroundMessageIds = new Map<string, string>()
+  /** Ends the run that shows a late answer; settles once it is over. */
+  private readonly lateReplyViews = new Map<string, () => Promise<void>>()
   /** Every agent started in a conversation; each keeps its own process. */
   private readonly acpConversationAgents = new Map<string, Set<string>>()
   private readonly acpToolLeases = new Map<
@@ -518,6 +526,9 @@ export class ChatService {
         ),
       })
     }
+
+    // Nothing works in a run that only shows a late answer.
+    await this.lateReplyViews.get(request.conversationId)?.()
 
     try {
       // The goal change rides on this turn, so it applies only once the run
@@ -1145,90 +1156,107 @@ export class ChatService {
   }
 
   /**
-   * Shows an ACP agent's answer that arrived after its turn ended, such as a
-   * background task finishing, as a new assistant message in the chat.
+   * Shows what an ACP agent said after its turn, for example once a background
+   * task has finished, as a new message. It comes in a short run of its own, so
+   * that open views show it at once. An answer that grew comes again whole.
    */
-  private async deliverBackgroundReply(
-    reply: AcpBackgroundReply,
-  ): Promise<void> {
-    const historyKey = `${reply.agentId}:${reply.conversationId}`
+  private async showLateReply(reply: AcpBackgroundReply): Promise<void> {
+    const { conversationId, text } = reply
+    const historyKey = `${reply.agentId}:${conversationId}`
     const history = this.acpMessages.get(historyKey)
-    if (!history) return
-    const active = this.conversationRuns.activeRun(reply.conversationId)
-    if (active) {
-      active.tellUser(reply.text)
+    const late = this.lateReplies.get(historyKey)
+    if (!history || !late || this.deletedConversations.has(conversationId)) {
       return
     }
-    const context = this.acpBackgroundContexts.get(historyKey)
-    const messageId =
-      this.acpBackgroundMessageIds.get(historyKey) ?? crypto.randomUUID()
-    this.acpBackgroundMessageIds.set(historyKey, messageId)
-    let message = history.find((entry) => entry.id === messageId)
-    if (message) {
-      message.parts = [{ type: 'text', text: reply.text }]
-    } else {
-      message = {
-        id: messageId,
-        role: 'assistant',
-        parts: [{ type: 'text', text: reply.text }],
-      }
-      history.push(message)
+    if (late.replyId !== reply.replyId) {
+      late.replyId = reply.replyId
+      late.messageId = crypto.randomUUID()
+      late.from = 0
+      late.shown = 0
     }
-    if (context?.persist) {
-      await this.persistConversation({
-        ...context.savedAs,
-        messages: [...history],
-      }).catch((error) => {
-        logger.warn('Failed to save a background ACP reply', {
-          conversationId: reply.conversationId,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      })
+    // The next message is being answered already: that reply takes the rest.
+    const rest = text.slice(late.shown).trim()
+    if (!rest) return
+    if (this.conversationRuns.activeRun(conversationId)?.tellUser(rest)) {
+      late.messageId = crypto.randomUUID()
+      late.from = text.length
+      late.shown = text.length
+      return
     }
-    const before = history.filter((entry) => entry.id !== messageId)
+    late.shown = text.length
+    const { request, savedAs, messageId } = late
+    const before = history.filter((message) => message.id !== messageId)
+    const own = text.slice(late.from).trim()
+    history.splice(0, history.length, ...before, {
+      id: messageId,
+      role: 'assistant',
+      parts: [{ type: 'text', text: own }],
+    })
+    const known = this.conversationRuns.getSnapshot(conversationId)
+    let publish: ((messages: UIMessage[]) => boolean) | undefined
+    const settled = Promise.withResolvers<void>()
     try {
       await this.conversationRuns.start({
-        conversationId: reply.conversationId,
-        messages: history,
-        panelsVisible: true,
-        accessMode: this.modeAfterRun(reply.conversationId),
-        saved: context?.persist ?? false,
+        conversationId,
+        messages: known?.messages.length ? known.messages : before,
+        accessMode: this.modeAfterRun(conversationId),
+        saved: shouldPersist(request),
         createStream: async (_signal, _runId, updateMessages) => {
-          updateMessages(
-            this.fullTranscript(reply.conversationId, before),
-            true,
+          // Only once what other agents saved here is read: the panel would
+          // lose their messages otherwise.
+          const isRead = await insist(() =>
+            this.ownHistory(request, true),
+          ).then(
+            () => true,
+            () => false,
           )
-          const textId = crypto.randomUUID()
-          const chunks: UIMessageChunk[] = [
-            { type: 'start', messageId },
-            { type: 'text-start', id: textId },
-            { type: 'text-delta', id: textId, delta: reply.text },
-            { type: 'text-end', id: textId },
-            { type: 'finish', finishReason: 'stop' },
-          ]
-          let index = 0
-          return new ReadableStream<UIMessageChunk>({
-            pull: (controller) => {
-              if (index < chunks.length) {
-                controller.enqueue(chunks[index++])
-                return
-              }
-              updateMessages(
-                this.fullTranscript(reply.conversationId, history),
-                true,
-              )
-              controller.close()
-            },
+          if (isRead) {
+            publish = (messages) =>
+              updateMessages(this.fullTranscript(conversationId, messages))
+            updateMessages(this.fullTranscript(conversationId, before), true)
+            publish(history)
+          }
+          return lateReplyStream(
+            messageId,
+            own,
+            this.deps.lateReplyViewMs ?? LATE_REPLY_VIEW_MS,
+            (end) =>
+              this.lateReplyViews.set(conversationId, () => {
+                this.lateReplyViews.delete(conversationId)
+                end()
+                return settled.promise
+              }),
+          )
+        },
+        onSettled: (status, leftovers, entries) => {
+          this.lateReplyViews.delete(conversationId)
+          settled.resolve()
+          if (status === 'aborted') {
+            this.getAcpRuntime().endAfterStop(reply.agentId, conversationId)
+          }
+          const notices = this.conversationRuns.takeNotices(conversationId)
+          if (notices.length > 0) {
+            this.addNotices(request, true, publish, notices)
+          }
+          this.deliverLeftovers(request, true, publish, {
+            completed: status === 'completed',
+            reason: status === 'failed' ? 'failed' : 'stopped',
+            leftovers,
+            entries,
           })
         },
       })
     } catch (error) {
+      // A run that is being stopped shows it with the rest of the chat.
       if (!(error instanceof ConversationRunAlreadyActiveError)) {
-        logger.warn('Failed to show a background ACP reply', {
-          conversationId: reply.conversationId,
+        logger.warn('Failed to show a late ACP reply', {
+          conversationId,
           ...anyErrorLog(error),
         })
       }
+    }
+    if (shouldPersist(request) && this.lateReplies.get(historyKey) === late) {
+      await this.persistConversation({ ...savedAs, messages: [...history] })
     }
   }
 
@@ -2800,8 +2828,8 @@ export class ChatService {
 
   async stop(conversationId: string, error?: string): Promise<boolean> {
     const stopped = await this.conversationRuns.stop(conversationId, error)
-    // Stop is an explicit "not now": an active goal must not silently resume
-    // on the next, possibly unrelated, message. It waits to be resumed.
+    // Stop is an explicit "not now": a goal must not silently resume on the
+    // next, possibly unrelated, message. It waits to be resumed.
     if (stopped) pauseGoal(conversationId)
     return stopped
   }
@@ -3446,6 +3474,11 @@ export class ChatService {
     conversationId: string,
   ): Promise<{ deleted: boolean; sessionCount: number }> {
     const mode = this.modeAfterRun(conversationId)
+    // Before anything waits: an agent that is ending can still say something.
+    for (const agentId of this.acpConversationAgents.get(conversationId) ??
+      []) {
+      this.lateReplies.delete(`${agentId}:${conversationId}`)
+    }
     const runDeleted = await this.conversationRuns.delete(conversationId)
     // A deleted conversation's goal must not linger in memory or SQLite.
     clearGoal(conversationId)
@@ -3817,10 +3850,28 @@ export class ChatService {
       agentId: agent.id,
       modelId: streamInput.agent.modelId,
     }
-    this.acpBackgroundContexts.set(historyKey, {
-      persist: shouldPersist(request),
-      savedAs,
-    })
+    // A scheduled run is over with its last turn.
+    if (!request.isScheduledTask) {
+      // The last piece of an earlier late answer can still come: only what was
+      // not shown of it is new.
+      const earlier = this.lateReplies.get(historyKey)
+      const shown = earlier?.shown ?? 0
+      this.lateReplies.set(historyKey, {
+        // Without what is bulky or only meant for this turn.
+        request: {
+          ...request,
+          attachments: undefined,
+          messageId: undefined,
+          retry: undefined,
+          goal: undefined,
+        },
+        savedAs,
+        replyId: earlier?.replyId,
+        messageId: crypto.randomUUID(),
+        from: shown,
+        shown,
+      })
+    }
     await this.saveTurnStart(request, savedAs, history)
     abortSignal.throwIfAborted()
     let stream: ReadableStream<UIMessageChunk>
@@ -4712,7 +4763,7 @@ export class ChatService {
     if (!this.backgroundRepliesAttached) {
       this.backgroundRepliesAttached = true
       this.acpRuntime.subscribeBackgroundReplies?.((reply) => {
-        void this.deliverBackgroundReply(reply)
+        void this.showLateReply(reply)
       })
     }
     return this.acpRuntime
@@ -5283,6 +5334,41 @@ function attachmentsOf(message: UIMessage): ChatRequest['attachments'] {
       data: part.url,
       name: part.filename,
     }))
+}
+
+/**
+ * A late answer as a run of its own. The run stays a moment after it: open
+ * views hear that a run has started and only then ask for it, and they show
+ * nothing of one that is over by then.
+ */
+function lateReplyStream(
+  messageId: string,
+  text: string,
+  viewMs: number,
+  /** Given what ends the run before its time. */
+  onOpen: (end: () => void) => void,
+): ReadableStream<UIMessageChunk> {
+  let timer: ReturnType<typeof setTimeout>
+  return new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      const id = crypto.randomUUID()
+      controller.enqueue({ type: 'start', messageId })
+      controller.enqueue({ type: 'text-start', id })
+      controller.enqueue({ type: 'text-delta', id, delta: text })
+      controller.enqueue({ type: 'text-end', id })
+      controller.enqueue({ type: 'finish', finishReason: 'stop' })
+      timer = setTimeout(() => controller.close(), viewMs)
+      onOpen(() => {
+        clearTimeout(timer)
+        try {
+          controller.close()
+        } catch {
+          // Stopped meanwhile.
+        }
+      })
+    },
+    cancel: () => clearTimeout(timer),
+  })
 }
 
 /** A reply without text of its own, open for as long as `work` takes. */

@@ -53,7 +53,7 @@ import { errorChain, markAgentError, markAgentErrors } from './agent-errors'
 import { AgentPermissions, type AgentPermissionTurn } from './agent-permissions'
 import {
   type AcpBackgroundReply,
-  agentConversationText,
+  BackgroundReplies,
   ObservedAcpSessionStore,
 } from './background-replies'
 import {
@@ -201,9 +201,6 @@ interface AcpTurnContext {
 // session loses the CLI's own context. `idleTimeoutMs` remains overridable for
 // tests that need deterministic teardown.
 const DEFAULT_IDLE_TIMEOUT_MS = 0
-
-/** Quiet after a late ACP reply update before it is shown as a new message. */
-const BACKGROUND_REPLY_DEBOUNCE_MS = 400
 
 /**
  * Resource bound on warm agent processes that are not running a turn.
@@ -380,23 +377,8 @@ export class AcpAgentRuntime {
   private readonly saved: AcpSessionStore
   /** By agent id; aborted once that agent is deleted (see deleteAgent). */
   private readonly deletions = new Map<string, AbortController>()
-  private readonly backgroundListeners = new Set<
-    (reply: AcpBackgroundReply) => void
-  >()
-  private readonly backgroundBaselines = new Map<string, string>()
-  private readonly backgroundPending = new Map<
-    string,
-    { text: string; current: string }
-  >()
-  private readonly backgroundTimers = new Map<
-    string,
-    ReturnType<typeof setTimeout>
-  >()
-  private readonly latestSessionRecords = new Map<string, AcpSessionRecord>()
-  private readonly sessionInfo = new Map<
-    string,
-    { agentId: string; conversationId: string }
-  >()
+  /** What agents say between their turns. */
+  private readonly backgroundReplies = new BackgroundReplies()
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -454,12 +436,8 @@ export class AcpAgentRuntime {
     if (this.activeTurns.has(sessionKey)) {
       throw new AcpAgentSessionBusyError()
     }
-    this.flushBackgroundReply(sessionKey)
-    this.sessionInfo.set(sessionKey, {
-      agentId: input.agent.id,
-      conversationId: input.conversationId,
-    })
     this.activeTurns.add(sessionKey)
+    this.backgroundReplies.flush(sessionKey)
     let tell: ((message: string) => void) | undefined
     const endPermissions = this.permissions.begin(sessionKey, {
       runId: crypto.randomUUID(),
@@ -598,8 +576,17 @@ export class AcpAgentRuntime {
       streamStarted = true
       return releaseOnEnd(stream, () => {
         endPermissions()
+        // An agent the user stopped has nothing more to say, and a scheduled
+        // run is over.
+        if (input.abortSignal?.aborted || input.scheduled) {
+          this.backgroundReplies.forget(sessionKey)
+        } else {
+          this.backgroundReplies.watch(sessionKey, {
+            agentId: input.agent.id,
+            conversationId: input.conversationId,
+          })
+        }
         this.endTurn(sessionKey)
-        this.captureBackgroundBaseline(sessionKey)
         const active = this.sessions.get(sessionKey)
         if (active) this.scheduleIdleClose(sessionKey, active)
         this.evictIdleSessions()
@@ -624,6 +611,7 @@ export class AcpAgentRuntime {
       )
     } finally {
       if (!streamStarted) {
+        this.backgroundReplies.forget(sessionKey)
         endPermissions()
         this.endTurn(sessionKey)
       }
@@ -843,10 +831,6 @@ export class AcpAgentRuntime {
     if (this.activeTurns.has(sessionKey) || this.warming.has(sessionKey)) return
     // Only a message can tell that the user has signed in again.
     if (this.refusedAccounts.has(sessionKey)) return
-    this.sessionInfo.set(sessionKey, {
-      agentId: input.agent.id,
-      conversationId: input.conversationId,
-    })
 
     let createdSession = false
     const setup = newSetup()
@@ -982,81 +966,14 @@ export class AcpAgentRuntime {
   subscribeBackgroundReplies(
     listener: (reply: AcpBackgroundReply) => void,
   ): () => void {
-    this.backgroundListeners.add(listener)
-    return () => {
-      this.backgroundListeners.delete(listener)
-    }
+    return this.backgroundReplies.subscribe(listener)
   }
 
   private observeSessionRecord(record: AcpSessionRecord): void {
-    const sessionKey =
-      typeof record.name === 'string' && record.name ? record.name : undefined
-    if (!sessionKey) return
-    this.latestSessionRecords.set(sessionKey, record)
-    if (this.activeTurns.has(sessionKey)) return
-    const baseline = this.backgroundBaselines.get(sessionKey)
-    if (baseline === undefined) return
-    const current = agentConversationText(record)
-    if (!current.startsWith(baseline)) {
-      this.backgroundBaselines.set(sessionKey, current)
-      return
-    }
-    const added = current.slice(baseline.length)
-    if (!added) return
-    this.backgroundPending.set(sessionKey, { text: added, current })
-    const existing = this.backgroundTimers.get(sessionKey)
-    if (existing) clearTimeout(existing)
-    const timer = setTimeout(
-      () => this.flushBackgroundReply(sessionKey),
-      BACKGROUND_REPLY_DEBOUNCE_MS,
+    this.backgroundReplies.saved(
+      record,
+      this.activeTurns.has(record.name || record.acpxRecordId),
     )
-    timer.unref?.()
-    this.backgroundTimers.set(sessionKey, timer)
-  }
-
-  private captureBackgroundBaseline(sessionKey: string): void {
-    const record = this.latestSessionRecords.get(sessionKey)
-    if (record) {
-      this.backgroundBaselines.set(sessionKey, agentConversationText(record))
-    } else {
-      this.backgroundBaselines.delete(sessionKey)
-    }
-    this.backgroundPending.delete(sessionKey)
-    const timer = this.backgroundTimers.get(sessionKey)
-    if (timer) clearTimeout(timer)
-    this.backgroundTimers.delete(sessionKey)
-  }
-
-  private flushBackgroundReply(sessionKey: string): void {
-    const timer = this.backgroundTimers.get(sessionKey)
-    if (timer) clearTimeout(timer)
-    this.backgroundTimers.delete(sessionKey)
-    const pending = this.backgroundPending.get(sessionKey)
-    if (!pending) return
-    this.backgroundPending.delete(sessionKey)
-    this.backgroundBaselines.set(sessionKey, pending.current)
-    const text = pending.text.trim()
-    if (!text) return
-    const info = this.sessionInfo.get(sessionKey)
-    if (!info) return
-    for (const listener of [...this.backgroundListeners]) {
-      try {
-        listener({ ...info, text })
-      } catch (error) {
-        logger.warn('Background ACP reply listener failed', {
-          agentId: info.agentId,
-          conversationId: info.conversationId,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-  }
-
-  private forgetBackgroundReplies(sessionKey: string): void {
-    this.captureBackgroundBaseline(sessionKey)
-    this.backgroundBaselines.delete(sessionKey)
-    this.latestSessionRecords.delete(sessionKey)
-    this.sessionInfo.delete(sessionKey)
   }
 
   async close(
@@ -1065,7 +982,11 @@ export class AcpAgentRuntime {
     options: { discardPersistentState?: boolean } = {},
   ): Promise<boolean> {
     const sessionKey = deriveAcpSessionKey(agentId, conversationId)
-    if (options.discardPersistentState) this.permissions.forget(sessionKey)
+    if (options.discardPersistentState) {
+      this.permissions.forget(sessionKey)
+      // Before the agent is asked to end, which can take long.
+      this.backgroundReplies.forget(sessionKey)
+    }
     try {
       const warming = this.warming.get(sessionKey)
       if (warming) {
@@ -1079,10 +1000,8 @@ export class AcpAgentRuntime {
       await session.provider.close('close', options)
       return true
     } finally {
-      if (options.discardPersistentState) {
-        this.unsaved.delete(sessionKey)
-        this.forgetBackgroundReplies(sessionKey)
-      }
+      if (options.discardPersistentState) this.unsaved.delete(sessionKey)
+      this.endBackgroundReplies(sessionKey)
     }
   }
 
@@ -1097,6 +1016,7 @@ export class AcpAgentRuntime {
    */
   endAfterStop(agentId: string, conversationId: string): void {
     const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    this.backgroundReplies.forget(sessionKey)
     const session = this.sessions.get(sessionKey)
     if (!session) return
     // Dropped now, so a message sent right away waits below for the end of
@@ -1172,6 +1092,7 @@ export class AcpAgentRuntime {
         this.sessions.delete(sessionKey)
         clearIdleTimer(session)
         await session.provider.close('agent-delete', options)
+        this.endBackgroundReplies(sessionKey)
       }),
     )
     return sessionKeys.length
@@ -1188,6 +1109,7 @@ export class AcpAgentRuntime {
    */
   async deleteConversation(conversationId: string): Promise<void> {
     const suffix = `:${conversationId}`
+    this.backgroundReplies.forgetWhere((key) => key.endsWith(suffix))
     const stopSessions = () =>
       Promise.all(
         [...this.sessions]
@@ -1252,6 +1174,7 @@ export class AcpAgentRuntime {
         this.sessions.delete(sessionKey)
         clearIdleTimer(session)
         await this.stopProvider(session.provider, session.pids, 'agent-delete')
+        this.endBackgroundReplies(sessionKey)
       }),
     )
   }
@@ -1560,6 +1483,12 @@ export class AcpAgentRuntime {
     this.closeInBackground(sessionKey, 'agent-update', options)
   }
 
+  /** After a session's agent has ended, unless another one took its place. */
+  private endBackgroundReplies(sessionKey: string): void {
+    if (this.sessions.has(sessionKey)) return
+    this.backgroundReplies.finish(sessionKey)
+  }
+
   /** Closes a session; the conversation's next message waits for the end. */
   private closeInBackground(
     sessionKey: string,
@@ -1580,6 +1509,7 @@ export class AcpAgentRuntime {
         })
       })
       .finally(() => {
+        this.endBackgroundReplies(sessionKey)
         if (this.evicting.get(sessionKey) === closing) {
           this.evicting.delete(sessionKey)
         }
@@ -1689,12 +1619,15 @@ export class AcpAgentRuntime {
       }
       this.sessions.delete(sessionKey)
       session.idleTimer = null
-      void session.provider.close('idle').catch((error) => {
-        logger.warn('Failed to close idle ACP session', {
-          sessionKey,
-          ...agentErrorLog(error),
+      void session.provider
+        .close('idle')
+        .catch((error) => {
+          logger.warn('Failed to close idle ACP session', {
+            sessionKey,
+            ...agentErrorLog(error),
+          })
         })
-      })
+        .finally(() => this.endBackgroundReplies(sessionKey))
     }, this.idleTimeoutMs)
     const idleTimer = session.idleTimer as ReturnType<typeof setTimeout> & {
       unref?: () => void

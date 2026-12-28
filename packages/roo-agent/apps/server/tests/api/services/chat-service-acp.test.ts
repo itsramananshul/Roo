@@ -19,6 +19,7 @@ import {
   AcpAgentSessionBusyError,
   type AcpAgentStreamInput,
 } from '../../../src/lib/agents/acp/acp-agent-runtime'
+import type { AcpBackgroundReply } from '../../../src/lib/agents/acp/background-replies'
 import type { AcpAgentDefinition } from '../../../src/lib/agents/agent-types'
 import type { EndedRun } from '../../../src/lib/risky-downloads/risky-downloads'
 
@@ -57,23 +58,14 @@ function deps(
     pageRules: unknown[]
   }> = []
   let streamAttempt = 0
-  const backgroundListeners: Array<
-    (reply: { agentId: string; conversationId: string; text: string }) => void
-  > = []
+  const backgroundListeners: Array<(reply: AcpBackgroundReply) => void> = []
+  const endAfterStop = mock(() => {})
   const acpRuntime = {
-    subscribeBackgroundReplies(
-      listener: (reply: {
-        agentId: string
-        conversationId: string
-        text: string
-      }) => void,
-    ) {
+    subscribeBackgroundReplies(listener: (reply: AcpBackgroundReply) => void) {
       backgroundListeners.push(listener)
-      return () => {
-        const index = backgroundListeners.indexOf(listener)
-        if (index >= 0) backgroundListeners.splice(index, 1)
-      }
+      return () => {}
     },
+    endAfterStop,
     async stream(input: AcpAgentStreamInput) {
       const error =
         streamAttempt === 0 && options.firstStreamError
@@ -87,7 +79,7 @@ function deps(
         messages: [
           ...input.messages,
           {
-            id: 'assistant-1',
+            id: `assistant-${calls.length}`,
             role: 'assistant',
             parts: [{ type: 'text', text: 'done' }],
           },
@@ -182,6 +174,7 @@ function deps(
       delete: async () => {},
     } as never,
     tellScheduledRun: (...notice) => taskNotices.push(notice),
+    lateReplyViewMs: 60,
   })
   return {
     calls,
@@ -197,11 +190,8 @@ function deps(
     resolveTabIds,
     taskNotices,
     warmCalls,
-    background: (reply: {
-      agentId: string
-      conversationId: string
-      text: string
-    }) => {
+    endAfterStop,
+    background: (reply: AcpBackgroundReply) => {
       for (const listener of backgroundListeners) listener(reply)
     },
   }
@@ -297,52 +287,209 @@ describe('a download after the agent has finished', () => {
 })
 
 describe('an ACP reply after the turn ends', () => {
-  it('appears as a new assistant message in the chat and is saved', async () => {
-    const fixture = deps()
+  async function chat(options: Parameters<typeof deps>[0] = {}) {
+    const fixture = deps(options)
     const conversationId = crypto.randomUUID()
-    const response = await fixture.service.processMessage(
-      {
-        target: { type: 'claude', agentId: AGENT_ID },
-        conversationId,
-        message: 'run the long build in the background',
-        accessMode: 'full',
-        isScheduledTask: false,
-        mode: 'agent',
-        origin: 'sidepanel',
-      },
-      new AbortController().signal,
-    )
-    await response.text()
-    await Bun.sleep(5)
-
-    fixture.background({
-      agentId: AGENT_ID,
-      conversationId,
-      text: 'The build finished.',
-    })
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const last = fixture.conversationRuns
-        .getSnapshot(conversationId)
-        ?.messages.at(-1)
-      if (
-        last?.role === 'assistant' &&
-        JSON.stringify(last.parts).includes('The build finished.')
-      ) {
-        break
-      }
+    const send = async (message: string, extra: object = {}) => {
+      const response = await fixture.service.processMessage(
+        {
+          target: { type: 'claude', agentId: AGENT_ID },
+          conversationId,
+          message,
+          accessMode: 'full',
+          isScheduledTask: false,
+          mode: 'agent',
+          origin: 'sidepanel',
+          ...extra,
+        },
+        new AbortController().signal,
+      )
+      const text = await response.text()
+      await Bun.sleep(5)
+      return { status: response.status, text }
+    }
+    const reply = (replyId: string, text: string, agentId = AGENT_ID) =>
+      fixture.background({ agentId, conversationId, replyId, text })
+    const status = () =>
+      fixture.conversationRuns.getSnapshot(conversationId)?.status
+    const over = async () => {
+      await Bun.sleep(20)
+      while (status() === 'running') await Bun.sleep(5)
       await Bun.sleep(5)
     }
+    const texts = (messages: unknown) =>
+      (messages as { role: string; parts: { text?: string }[] }[]).map(
+        ({ role, parts }) =>
+          `${role}: ${parts.map(({ text }) => text?.trim()).join('|')}`,
+      )
+    const shown = () =>
+      texts(fixture.conversationRuns.getSnapshot(conversationId)?.messages)
+    const saved = () =>
+      texts(
+        (
+          fixture.conversationStore.save.mock.lastCall as unknown as [
+            { messages: unknown },
+          ]
+        )[0].messages,
+      )
+    return {
+      ...fixture,
+      conversationId,
+      send,
+      reply,
+      status,
+      over,
+      shown,
+      saved,
+    }
+  }
+  const FIRST = ['user: start it', 'assistant: done']
 
-    const snapshot = fixture.conversationRuns.getSnapshot(conversationId)
-    expect(snapshot?.status).toBe('completed')
-    expect(snapshot?.messages.at(-1)).toMatchObject({
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'The build finished.' }],
+  it('appears as a new message in the chat and is saved', async () => {
+    const view = await chat()
+    await view.send('start it')
+    view.reply('r1', 'The build finished.')
+    await Bun.sleep(20)
+    // Open views only join a run that still goes on.
+    expect(view.status()).toBe('running')
+    await view.over()
+
+    expect(view.status()).toBe('completed')
+    const all = [...FIRST, 'assistant: The build finished.']
+    expect(view.shown()).toEqual(all)
+    expect(view.saved()).toEqual(all)
+    expect(view.calls).toHaveLength(1)
+  })
+
+  it('grows as one message, and another answer is one of its own', async () => {
+    const view = await chat()
+    await view.send('start it')
+    view.reply('r1', 'Tests are')
+    await view.over()
+    view.reply('r1', 'Tests are green.')
+    await view.over()
+    view.reply('r2', 'Deployed.')
+    await view.over()
+    const all = [
+      ...FIRST,
+      'assistant: Tests are green.',
+      'assistant: Deployed.',
+    ]
+    expect(view.shown()).toEqual(all)
+    expect(view.saved()).toEqual(all)
+  })
+
+  it('leaves the answers of earlier turns alone', async () => {
+    const view = await chat()
+    await view.send('start it')
+    view.reply('r1', 'First is ready.')
+    await view.over()
+    await view.send('one more')
+    view.reply('r2', 'Second is ready.')
+    await view.over()
+    expect(view.saved()).toEqual([
+      ...FIRST,
+      'assistant: First is ready.',
+      'user: one more',
+      'assistant: done',
+      'assistant: Second is ready.',
+    ])
+  })
+
+  it('takes a message sent while it is being shown', async () => {
+    const view = await chat()
+    await view.send('start it')
+    view.reply('r1', 'Ready.')
+    await Bun.sleep(20)
+    expect(view.status()).toBe('running')
+    expect((await view.send('thanks')).status).toBe(200)
+    expect(view.calls).toHaveLength(2)
+    expect(view.saved()).toEqual([
+      ...FIRST,
+      'assistant: Ready.',
+      'user: thanks',
+      'assistant: done',
+    ])
+  })
+
+  it('takes a message queued while it is being shown', async () => {
+    const view = await chat()
+    await view.send('start it')
+    view.reply('r1', 'Ready.')
+    await Bun.sleep(20)
+    expect(await view.service.steer(view.conversationId, 'thanks')).toBe(true)
+    await view.over()
+    await view.over()
+    expect(view.calls).toHaveLength(2)
+    expect(view.saved()).toContain('user: thanks')
+  })
+
+  it('joins the next reply only with what was not shown yet', async () => {
+    let atWork = () => {}
+    const view = await chat({ atWork: () => atWork() })
+    await view.send('start it')
+    view.reply('r1', 'Tests are')
+    await view.over()
+    atWork = () => view.reply('r1', 'Tests are green.')
+    const { text } = await view.send('and now?')
+    expect(text).toContain('green.')
+    expect(text).not.toContain('Tests are')
+    expect(JSON.stringify(view.saved()).match(/Tests are/g)).toHaveLength(1)
+    expect(JSON.stringify(view.saved()).match(/green\./g)).toHaveLength(1)
+  })
+
+  it('is not saved for a chat that is not kept', async () => {
+    const view = await chat()
+    await view.send('start it', { persist: false })
+    view.reply('r1', 'Ready.')
+    await view.over()
+    expect(view.shown()).toEqual([...FIRST, 'assistant: Ready.'])
+    expect(view.conversationStore.save).not.toHaveBeenCalled()
+  })
+
+  it('does not bring back a chat that is being deleted', async () => {
+    const view = await chat()
+    await view.send('start it')
+    const closing = Promise.withResolvers<boolean>()
+    view.close.mockImplementation(() => closing.promise)
+    const saves = view.conversationStore.save.mock.calls.length
+    const deleted = view.service.deleteSession(view.conversationId)
+    await Bun.sleep(5)
+    view.reply('r1', 'Ready.')
+    await Bun.sleep(5)
+    closing.resolve(true)
+    await deleted
+    await Bun.sleep(150)
+    expect(view.status()).toBeUndefined()
+    expect(view.conversationStore.save.mock.calls).toHaveLength(saves)
+  })
+
+  it('goes to no other chat, and not to a chat of another agent', async () => {
+    const view = await chat()
+    await view.send('start it')
+    view.reply('r1', 'Ready.', OTHER_AGENT_ID)
+    view.background({
+      agentId: AGENT_ID,
+      conversationId: crypto.randomUUID(),
+      replyId: 'r1',
+      text: 'Ready.',
     })
-    expect(
-      JSON.stringify(fixture.conversationStore.save.mock.lastCall),
-    ).toContain('The build finished.')
-    expect(fixture.calls).toHaveLength(1)
+    await view.over()
+    expect(view.shown()).toEqual(FIRST)
+  })
+
+  it('ends the agent when the user stops it', async () => {
+    const view = await chat()
+    await view.send('start it')
+    view.reply('r1', 'Ready.')
+    await Bun.sleep(20)
+    await view.service.stop(view.conversationId)
+    expect(view.endAfterStop).toHaveBeenCalledWith(
+      AGENT_ID,
+      view.conversationId,
+    )
+    await view.over()
+    expect(view.saved()).toEqual([...FIRST, 'assistant: Ready.'])
   })
 })
 
