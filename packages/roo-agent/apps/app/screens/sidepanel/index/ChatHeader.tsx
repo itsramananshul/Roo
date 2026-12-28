@@ -61,11 +61,11 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   return (
     <header
       className={cn(
-        'relative flex items-center justify-between px-3 py-2.5 max-[280px]:flex-wrap max-[280px]:gap-y-1.5',
+        'relative flex flex-wrap items-center justify-between gap-y-1.5 px-3 py-2.5',
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 max-[280px]:min-w-[6.5rem]">
+      <div className="flex min-w-[6.5rem] flex-1 items-center gap-1.5">
         {/* Provider Selector */}
         <ChatProviderSelector
           providers={providers}
@@ -101,7 +101,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-1.5 max-[280px]:ml-auto max-[280px]:max-w-full max-[280px]:flex-wrap">
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">
         <UpdateAvailableBadge />
         {!isHistoryPage && (
           <button
