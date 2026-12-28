@@ -133,7 +133,7 @@ describe('a server that refuses the reasoning effort', () => {
       )
       expect(await say()).toBe('ok')
       expect(await say()).toBe('ok')
-      expect(efforts(bodies)).toEqual(['high', undefined, undefined])
+      expect(efforts(bodies)).toStrictEqual(['high', undefined, undefined])
     },
   )
 
@@ -161,6 +161,21 @@ describe('a server that refuses the reasoning effort', () => {
     expect(bodies.map((body) => body.temperature)).toEqual([0.7, 0.7])
   })
 
+  it('sends a prefixed OpenAI model no reasoning at all once it is refused', async () => {
+    const { bodies, say } = await chatWith(
+      (body) =>
+        body.reasoning
+          ? { status: 400, message: "Unknown parameter: 'reasoning'." }
+          : { status: 404, message: 'stop' },
+      { provider: 'openai', apiKey: 'fake-key', model: 'litellm/gpt-5.5' },
+    )
+    await say()
+    expect(bodies.map((body) => body.reasoning)).toStrictEqual([
+      { effort: 'high', summary: 'auto' },
+      undefined,
+    ])
+  })
+
   it('shows the first refusal when leaving it out does not help', async () => {
     let requests = 0
     const { bodies, say } = await chatWith(() => {
@@ -173,7 +188,7 @@ describe('a server that refuses the reasoning effort', () => {
     })
     expect(String(await say())).toContain('Bad request 1')
     expect(await say()).toBe('ok')
-    expect(efforts(bodies)).toEqual(['high', undefined, 'high'])
+    expect(efforts(bodies)).toStrictEqual(['high', undefined, 'high'])
   })
 
   it('does not repeat a request refused for another reason', async () => {

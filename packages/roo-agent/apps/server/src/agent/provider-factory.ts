@@ -319,15 +319,17 @@ const OPTIONAL_SETTINGS: OptionalSetting[] = [
       Object.values(params.providerOptions ?? {}).some(
         (options) => options.reasoningEffort !== undefined,
       ),
-    name: /reasoning[._ ]?effort/i,
+    name: /reasoning[._ ]?effort|['"`]reasoning['"`]/i,
+    // Without forceReasoning too, or an OpenAI model behind a gateway would
+    // still be asked for a reasoning summary.
     leaveOut: (params) => ({
       ...params,
       providerOptions: Object.fromEntries(
         Object.entries(params.providerOptions ?? {}).map(
-          ([provider, { reasoningEffort: _, ...options }]) => [
+          ([
             provider,
-            options,
-          ],
+            { reasoningEffort: _, forceReasoning: __, ...options },
+          ]) => [provider, options],
         ),
       ),
     }),

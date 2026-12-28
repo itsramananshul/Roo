@@ -299,7 +299,7 @@ describe('testProviderConnection', () => {
     try {
       // A chat answers here as well: it repeats without what is refused.
       expect((await test({ reasoningEffort: 'high' })).success).toBe(true)
-      expect(bodies.map((body) => body.reasoning_effort)).toEqual([
+      expect(bodies.map((body) => body.reasoning_effort)).toStrictEqual([
         'high',
         undefined,
       ])
@@ -310,7 +310,7 @@ describe('testProviderConnection', () => {
       await test({ temperature: 0.2 })
       expect(
         bodies.map((body) => [body.reasoning_effort, body.temperature]),
-      ).toEqual([
+      ).toStrictEqual([
         [undefined, undefined],
         [undefined, undefined],
         [undefined, 0.2],
