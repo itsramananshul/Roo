@@ -525,10 +525,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           {/* Text on top; quiet input tools sit at its top right. These
               wrappers are not positioned, so the voice status bubble still
               anchors to the form. */}
-          <div className="flex items-start gap-1">
+          <div className="flex flex-wrap items-start gap-1">
             <textarea
               ref={textareaRef}
-              className="field-sizing-content wrap-anywhere max-h-60 min-h-[44px] min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pr-1 pl-1 text-[15px] outline-none placeholder:text-muted-foreground/80"
+              className="field-sizing-content wrap-anywhere max-h-60 min-h-[44px] min-w-[8rem] flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pr-1 pl-1 text-[15px] outline-none placeholder:text-muted-foreground/80"
               // Has to follow the text: with a fixed default, undo takes back
               // whole passages and redo can lose what was typed last.
               defaultValue={input}
@@ -566,7 +566,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 mentionState.isOpen ? activeTabOption : undefined
               }
             />
-            <div className="flex shrink-0 items-center gap-0.5 pt-1">
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 pt-1">
               {onAddFiles && (
                 <>
                   <input

@@ -55,7 +55,7 @@ export const ChatProviderSelector: FC<
       <PopoverContent
         side="bottom"
         align="start"
-        className="w-56 p-0"
+        className="w-56 max-w-[calc(100vw-16px)] p-0"
         role="dialog"
         aria-label="Choose provider or agent"
       >
