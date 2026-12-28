@@ -210,12 +210,17 @@ function getSpellings(): Spellings {
 /**
  * Tells from a chat's stored JSON whether it may hold one of the terms. It must
  * let through every chat `searchConversationMessages` finds something in, so
- * each letter stands for all its spellings: "e" also for "É". Text with
- * combining accents is rare and always let through.
+ * each letter stands for all its spellings: "e" also for "É". A Korean syllable
+ * without its last consonant also stands for the finished ones: "하" for "한".
+ * Text with combining accents is rare and always let through.
  */
 export function searchPrefilter(terms: readonly string[]): RegExp {
   const { of, irregular } = getSpellings()
   const anySpelling = (char: string) => {
+    if (isOpenHangulSyllable(char)) {
+      const finished = String.fromCharCode(char.charCodeAt(0) + 27)
+      return `[${char}-${finished}]`
+    }
     const folded = foldChar(char)
     const upper = folded.toUpperCase()
     const cases = [...upper].length === 1 ? upper : ''
@@ -228,6 +233,12 @@ export function searchPrefilter(terms: readonly string[]): RegExp {
     ),
   )
   return new RegExp([...patterns, `[${irregular}]`].join('|'), 'u')
+}
+
+/** A Korean syllable that can still take a last consonant, such as "하". */
+function isOpenHangulSyllable(char: string): boolean {
+  // Each such syllable is followed by its 27 forms with a last consonant.
+  return /[가-힣]/.test(char) && (char.charCodeAt(0) - 0xac00) % 28 === 0
 }
 
 /** The human-readable text of a message: its text parts, in order. */
@@ -344,29 +355,34 @@ function foldForHistorySearch(text: string): string {
     .toLowerCase()
 }
 
-/** True when a title or a message contains the text typed into the search. */
+/** The typed words, each compared by itself so their order does not matter. */
+function historySearchWords(query: string): Set<string> {
+  return new Set(foldForHistorySearch(query).split(' ').filter(Boolean))
+}
+
+/** True when a title contains every word typed into the search. */
 export function matchesHistoryText(text: string, query: string): boolean {
-  return foldForHistorySearch(text).includes(foldForHistorySearch(query))
+  const folded = foldForHistorySearch(text)
+  return [...historySearchWords(query)].every((word) => folded.includes(word))
 }
 
 /**
- * True when the conversation's title or any message the user wrote contains
- * the query. Replies and server-written notes are not searched.
+ * True when every word of the query is somewhere in the messages the user
+ * wrote; the title is one of them. Replies and server-written notes are not
+ * searched.
  */
 export function matchesUserHistorySearch(
   conversation: SearchableConversation,
   query: string,
 ): boolean {
-  const needle = foldForHistorySearch(query)
-  if (!needle) return true
-  const title = conversationTitle(conversation.messages)
-  if (title && foldForHistorySearch(title).includes(needle)) return true
+  const missing = historySearchWords(query)
   for (const message of conversation.messages) {
+    if (missing.size === 0) break
     if (message.role !== 'user') continue
-    const text = searchableMessageText(message)
-    if (text && foldForHistorySearch(text).includes(needle)) return true
+    const text = foldForHistorySearch(searchableMessageText(message))
+    for (const word of missing) if (text.includes(word)) missing.delete(word)
   }
-  return false
+  return missing.size === 0
 }
 
 function scoreText(

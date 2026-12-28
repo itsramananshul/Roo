@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { conversationPinnedLabel } from './utils'
+import { conversationPinnedLabel, groupConversations } from './utils'
 
 const targets = [
   { kind: 'llm', id: 'openai-1', name: 'OpenAI' },
@@ -45,4 +45,36 @@ test('keeps model labels for normal agent and browser rows', () => {
       targets,
     ),
   ).toBe('OpenAI · gpt-5.5')
+})
+
+test('puts yesterday under Yesterday across a week or month boundary', () => {
+  const conversation = (lastMessagedAt: number) => ({
+    id: String(lastMessagedAt),
+    lastMessagedAt,
+    lastUserMessage: 'hi',
+  })
+  const sunday = new Date(2026, 11, 27, 10, 0)
+  const saturday = new Date(2026, 11, 26, 20, 0).getTime()
+  expect(
+    groupConversations([conversation(saturday)], sunday).yesterday.map(
+      (item) => item.lastMessagedAt,
+    ),
+  ).toEqual([saturday])
+
+  const monthStart = new Date(2026, 10, 1, 10, 0)
+  const lastMonthEnd = new Date(2026, 9, 31, 20, 0).getTime()
+  expect(
+    groupConversations([conversation(lastMonthEnd)], monthStart).yesterday.map(
+      (item) => item.lastMessagedAt,
+    ),
+  ).toEqual([lastMonthEnd])
+
+  const today = new Date(2026, 11, 27, 9, 0).getTime()
+  const earlier = new Date(2026, 11, 25, 9, 0).getTime()
+  const grouped = groupConversations(
+    [conversation(today), conversation(earlier)],
+    sunday,
+  )
+  expect(grouped.today.map((item) => item.lastMessagedAt)).toEqual([today])
+  expect(grouped.earlier.map((item) => item.lastMessagedAt)).toEqual([earlier])
 })

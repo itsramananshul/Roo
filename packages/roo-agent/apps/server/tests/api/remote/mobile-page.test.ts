@@ -19,6 +19,13 @@ describe('phone page document', () => {
     }
   })
 
+  it('labels the message key as Enter, matching the new line it adds', () => {
+    const textarea =
+      REMOTE_MOBILE_PAGE.match(/<textarea id="input"[^>]*>/)?.[0] ?? ''
+    expect(textarea).toContain('enterkeyhint="enter"')
+    expect(textarea).not.toContain('enterkeyhint="send"')
+  })
+
   it('keeps inputs at 16px or more so iOS does not zoom on focus', () => {
     for (const rule of REMOTE_MOBILE_PAGE.matchAll(
       /(?:input|textarea)[^{}]*\{([^}]*)\}/g,

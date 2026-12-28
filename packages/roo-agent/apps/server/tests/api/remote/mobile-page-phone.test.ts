@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'bun:test'
 import { parseHTML } from 'linkedom'
 import { REMOTE_MOBILE_PAGE } from '../../../src/api/remote/mobile-page'
+import { matchesUserHistorySearch } from '../../../src/lib/conversations/conversation-search'
 
 const CHAT = '4a815af8-7555-4d65-b789-3be98f567a2d'
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
@@ -108,17 +109,15 @@ async function openPhone(
     if (path.indexOf('/conversations?') === 0) {
       if (server.failSearch) throw new TypeError('Failed to fetch')
       const query = new URLSearchParams(path.split('?')[1]).get('q') ?? ''
-      const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-      const userText = server.messages
-        .filter((message) => message.role === 'user')
-        .map((message) =>
-          message.parts
-            .map((part) => ('text' in part ? part.text : ''))
-            .join(' '),
-        )
-        .join('\n')
-        .toLowerCase()
-      const matches = words.every((word) => userText.includes(word))
+      const matches = matchesUserHistorySearch(
+        {
+          id: CHAT,
+          messages: server.messages,
+          updatedAt: 1,
+          lastMessagedAt: 1,
+        },
+        query,
+      )
       return Response.json({
         conversations: matches ? [conversation()] : [],
       })
@@ -461,6 +460,10 @@ describe('searching conversations on the phone', () => {
     ).toEqual(['GET /remote/api/conversations?q=lisbon'])
     expect(row()).not.toBeNull()
 
+    type('hotels  lisbon')
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    expect(row()).not.toBeNull()
+
     // The answer to the last search says nothing about the next one.
     type('zebra')
     expect(row()).toBeNull()
@@ -485,6 +488,12 @@ describe('a search the computer did not answer', () => {
     }
     expect(await type('hi')).toContain('Only titles were searched')
     expect(await type('lisbon')).not.toContain('No conversations match.')
+    const row = () =>
+      phone.document.querySelector(`#drawerList [data-conv="${CHAT}"]`)
+    await type('i  h')
+    expect(row()).not.toBeNull()
+    await type('hi there')
+    expect(row()).toBeNull()
 
     phone.server.failSearch = false
     expect(await type('hi')).not.toContain('Only titles were searched')

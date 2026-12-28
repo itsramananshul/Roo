@@ -311,6 +311,7 @@ export const NewTabChat: FC = () => {
           attachedTabs={attachedTabs}
           onToggleTab={toggleTabSelection}
           onRemoveTab={removeTab}
+          onAttachmentError={(message) => toast.error(message)}
         />
       </div>
     </div>

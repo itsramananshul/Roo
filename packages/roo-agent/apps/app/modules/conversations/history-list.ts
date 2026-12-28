@@ -59,13 +59,14 @@ export function historyList(
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
-  const query = collapse(search)
+  // Every typed word counts by itself, as in the server's search.
+  const words = collapse(search).split(' ')
+  const matchesTitle = (item: ServerConversationSummary) => {
+    const title = collapse(conversationTitle(item.lastUserMessage))
+    return words.every((word) => title.includes(word))
+  }
   const matching = conversations
-    .filter(
-      (item) =>
-        collapse(conversationTitle(item.lastUserMessage)).includes(query) ||
-        foundIds?.has(item.id),
-    )
+    .filter((item) => matchesTitle(item) || foundIds?.has(item.id))
     .sort(
       (a, b) => b.lastMessagedAt - a.lastMessagedAt || a.id.localeCompare(b.id),
     )

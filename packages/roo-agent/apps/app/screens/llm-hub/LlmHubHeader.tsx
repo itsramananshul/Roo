@@ -9,7 +9,7 @@ export const LlmHubHeader: FC = () => {
           <MessageSquare className="h-6 w-6 text-[var(--accent-orange)]" />
         </div>
         <div>
-          <h2 className="mb-1 font-semibold text-xl">LLM Chat & Hub</h2>
+          <h2 className="mb-1 font-semibold text-xl">AI chats</h2>
           <p className="text-muted-foreground text-sm">
             Curate and configure your favourite LLM chat providers
           </p>

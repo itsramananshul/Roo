@@ -1,5 +1,4 @@
 import type { UIMessage } from 'ai'
-import dayjs from 'dayjs'
 import { partsOf } from '@/modules/chat/message-parts'
 import type { SidepanelChatTarget } from '@/modules/chat/sidepanel-chat-targets'
 import type {
@@ -10,19 +9,17 @@ import type {
 
 export const TIME_GROUP_LABELS: Record<TimeGroup, string> = {
   today: 'Today',
-  thisWeek: 'This Week',
-  thisMonth: 'This Month',
-  older: 'Older',
+  yesterday: 'Yesterday',
+  earlier: 'Earlier',
 }
 
-const getTimeGroup = (timestamp: number): TimeGroup => {
-  const date = dayjs(timestamp)
-  const now = dayjs()
-
-  if (date.isSame(now, 'day')) return 'today'
-  if (date.isSame(now, 'week')) return 'thisWeek'
-  if (date.isSame(now, 'month')) return 'thisMonth'
-  return 'older'
+const getTimeGroup = (timestamp: number, now: Date): TimeGroup => {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (timestamp >= today.getTime()) return 'today'
+  if (timestamp >= yesterday.getTime()) return 'yesterday'
+  return 'earlier'
 }
 
 export const extractLastUserMessage = (messages: UIMessage[]): string => {
@@ -39,16 +36,16 @@ export const extractLastUserMessage = (messages: UIMessage[]): string => {
 
 export const groupConversations = (
   conversations: HistoryConversation[],
+  now: Date = new Date(),
 ): GroupedConversations => {
   const groups: GroupedConversations = {
     today: [],
-    thisWeek: [],
-    thisMonth: [],
-    older: [],
+    yesterday: [],
+    earlier: [],
   }
 
   for (const conversation of conversations) {
-    const group = getTimeGroup(conversation.lastMessagedAt)
+    const group = getTimeGroup(conversation.lastMessagedAt, now)
     groups[group].push(conversation)
   }
 

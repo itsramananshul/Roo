@@ -15,6 +15,7 @@ import {
   Server,
   Smartphone,
   Sparkles,
+  UserRound,
   X,
 } from 'lucide-react'
 import { type FC, useState } from 'react'
@@ -47,11 +48,11 @@ export const settingsSections: NavSection[] = [
         keywords: 'provider api key model agent claude codex opencode ollama',
       },
       {
-        name: 'Chat & Council',
+        name: 'AI chats',
         to: '/settings/chat',
         icon: MessagesSquare,
         tone: 'text-[#0ea5e9] dark:text-[#38bdf8]',
-        keywords: 'chat council provider',
+        keywords: 'ai chats chat sites provider hub',
       },
       {
         name: 'Voice',
@@ -66,6 +67,13 @@ export const settingsSections: NavSection[] = [
   {
     label: 'Agent',
     items: [
+      {
+        name: 'Personalize',
+        to: '/home/personalize',
+        icon: UserRound,
+        tone: 'text-[#ec4899] dark:text-[#f472b6]',
+        keywords: 'personalize personalization about you profile information',
+      },
       {
         name: 'Memory',
         to: '/settings/memory',
