@@ -180,6 +180,9 @@ function dropOldestTurns(
   return turnStart > 1 ? [opening, LEFT_OUT, ...current] : [opening, ...current]
 }
 
+/** When dropping turns, cut down to this share of the threshold for headroom. */
+const COMPACTION_DROP_TARGET_RATIO = 0.7
+
 /** Stands for the replies and steps between the opening message and now. */
 const LEFT_OUT: ModelMessage = {
   role: 'assistant',
@@ -481,19 +484,24 @@ export function createCompactionPrepareStep(
     // opening message and the recent tail intact. Tool calls and their results
     // stay paired, and the run keeps the working memory it is mid-way through
     // using.
-    // Only reached when pruning alone does not fit, and it drops the fewest
-    // oldest messages that make the rest fit.
-    const dropped = dropOldestTurns(compacted, budget, overhead, opener)
+    // Only reached when pruning alone does not fit. Leave headroom below the
+    // threshold so the next page read does not immediately cut history again
+    // and break the provider's prompt cache on almost every step.
+    const dropBudget = Math.min(
+      budget,
+      Math.floor(threshold * COMPACTION_DROP_TARGET_RATIO),
+    )
+    const dropped = dropOldestTurns(compacted, dropBudget, overhead, opener)
     currentTurn = turnOf(dropped, dropped.indexOf(compacted[opener]))
     // A single result bigger than what is left (a long page snapshot on an
     // 8K model) cannot be dropped without losing the step it belongs to, so
     // it is shortened instead.
-    let floor = trimToolResultsToFit(dropped, budget, overhead)
+    let floor = trimToolResultsToFit(dropped, dropBudget, overhead)
     // Attachments go last, when nothing else makes the request fit.
-    if (estimateTotalTokens(floor, overhead) > budget)
+    if (estimateTotalTokens(floor, overhead) > dropBudget)
       floor = trimToolResultsToFit(
         stripBinaryContent(dropped),
-        budget,
+        dropBudget,
         overhead,
       )
     const floorTokens = estimateTotalTokens(floor, overhead)

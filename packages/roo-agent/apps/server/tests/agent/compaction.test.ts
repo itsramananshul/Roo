@@ -720,7 +720,7 @@ describe('createCompactionPrepareStep: context retention', () => {
     expect(result.messages).toEqual(pruneOnly(messages))
   })
 
-  it('drops only the fewest oldest messages when pruning is not enough', async () => {
+  it('cuts well below the threshold when pruning is not enough', async () => {
     // Text-only turns cannot be pruned, so the fallback has to drop some.
     const messages: ModelMessage[] = [userMsg('Write the report')]
     for (let i = 0; i < 60; i++) {
@@ -734,19 +734,22 @@ describe('createCompactionPrepareStep: context retention', () => {
 
     expect(kept[0]).toEqual(messages[0])
     expect(kept.slice(1)).toEqual(messages.slice(-tailLength))
-    expect(estimateTotalTokens(kept, overhead)).toBeLessThanOrEqual(threshold)
-    // Keeping one more of the dropped messages would not fit, so nothing was
-    // dropped that did not have to be.
+    // Leaves headroom so the next page read does not cut the history again.
+    expect(estimateTotalTokens(kept, overhead)).toBeLessThanOrEqual(
+      Math.floor(threshold * 0.7),
+    )
+    // It did not drop more than needed to reach that headroom: one more pair
+    // would still sit above the target.
     const oneMore = [messages[0], ...messages.slice(-(tailLength + 1))]
     const oneMoreCost = oneMore.reduce(
       (sum, message) => sum + estimateTokens([message]),
       overhead,
     )
-    expect(oneMoreCost).toBeGreaterThan(threshold)
-    expect(kept.length).toBeGreaterThan(50)
+    expect(oneMoreCost).toBeGreaterThan(Math.floor(threshold * 0.7))
+    expect(kept.length).toBeGreaterThan(30)
   })
 
-  it('lowers the budget only by the real excess of reported usage over the estimate', async () => {
+  it('lowers the budget by the real excess of reported usage and leaves headroom', async () => {
     const messages = buildLongRun()
     const estimate = estimateTotalTokens(messages, overhead)
     const prunedTokens = estimateTotalTokens(pruneOnly(messages), overhead)
@@ -762,7 +765,9 @@ describe('createCompactionPrepareStep: context retention', () => {
     const resultTokens = estimateTotalTokens(result.messages, overhead)
 
     expect(resultTokens + excess).toBeLessThanOrEqual(threshold)
-    expect(resultTokens + excess).toBeGreaterThan(threshold - 10_000)
+    expect(resultTokens).toBeLessThanOrEqual(
+      Math.min(threshold - excess, Math.floor(threshold * 0.7)),
+    )
     expect(result.messages[0]).toEqual(messages[0])
     expect(result.messages.at(-1)).toEqual(messages.at(-1))
     expectNoOrphanedToolResults(result.messages)
