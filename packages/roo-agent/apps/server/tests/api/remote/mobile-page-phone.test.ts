@@ -318,6 +318,89 @@ describe('what a chat remembers about its model', () => {
   })
 })
 
+describe('a chat whose agent was deleted', () => {
+  const other = (id: string, type: string) => ({
+    id,
+    name: `Name of ${id}`,
+    type,
+    modelId: 'm-two',
+  })
+  const reopen = (phone: Awaited<ReturnType<typeof openPhone>>) =>
+    phone.click(`[data-conv="${CHAT}"]`)
+
+  it('goes on with another agent of the same kind', async () => {
+    const phone = await openPhone({ chat: 'new' })
+    phone.server.agents = [
+      other('codex-1', 'codex'),
+      other('claude-2', 'claude'),
+    ]
+    await phone.tick()
+    await reopen(phone)
+    expect(phone.header()).toContain('Name of claude-2')
+
+    await phone.send('hello')
+    expect(phone.server.sent).toHaveLength(1)
+    expect(phone.server.sent[0]).toMatchObject({
+      conversationId: CHAT,
+      target: { type: 'claude', agentId: 'claude-2' },
+    })
+    // The deleted agent's model is not the new one's.
+    expect(phone.server.sent[0]?.modelId).toBeUndefined()
+  })
+
+  it('goes on in a chat that is open when the agent is deleted', async () => {
+    const phone = await openPhone()
+    phone.server.agents = [other('claude-2', 'claude')]
+    await phone.tick()
+    await phone.send('hello')
+    expect(phone.server.sent[0]).toMatchObject({
+      target: { type: 'claude', agentId: 'claude-2' },
+    })
+  })
+
+  it('takes the one picked last on this phone', async () => {
+    const phone = await openPhone({ chat: 'new' })
+    phone.server.agents = [
+      other('claude-2', 'claude'),
+      other('claude-3', 'claude'),
+    ]
+    await phone.tick()
+    await phone.click('#titleBtn')
+    await phone.click('[data-target="a:claude-3"]')
+    await phone.click('#sheetDone')
+    await reopen(phone)
+    await phone.send('hello')
+    expect(phone.server.sent[0]).toMatchObject({
+      target: { agentId: 'claude-3' },
+    })
+  })
+
+  it('asks who should go on when none of its kind is left', async () => {
+    const phone = await openPhone({ chat: 'new' })
+    phone.server.agents = [other('codex-1', 'codex')]
+    await phone.tick()
+    await reopen(phone)
+    await phone.send('hello')
+    expect(phone.server.sent).toEqual([])
+    expect(phone.error()).toContain('Choose who should run this chat')
+    expect(phone.input.value).toBe('hello')
+  })
+
+  it('keeps an agent that was only added after the list was read', async () => {
+    const phone = await openPhone({ chat: 'new' })
+    const own = phone.server.agents
+    phone.server.agents = [other('claude-2', 'claude')]
+    await phone.tick()
+    phone.server.agents = [other('claude-2', 'claude'), ...own]
+    await reopen(phone)
+    await phone.send('hello')
+    expect(phone.server.sent[0]).toMatchObject({
+      target: { agentId: 'agent-1' },
+      modelId: 'm-one',
+    })
+  })
+})
+
 describe('notes Roo writes itself', () => {
   it('do not appear as messages the user wrote', async () => {
     const phone = await openPhone()

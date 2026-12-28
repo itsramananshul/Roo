@@ -1005,6 +1005,7 @@ ${REMOTE_STREAM_SCRIPT}
     if (!agentsOk) agentTargets = previous.filter(function(t){ return t.target.agentId; });
     if (!providersOk) providerTargets = previous.filter(function(t){ return !t.target.agentId; });
     S.targets = agentTargets.concat(providerTargets);
+    if (agentsOk) replaceDeletedAgent();
     if (S.isNew && !S.target) {
       S.target = defaultTarget();
       S.modelId = S.target && S.target.agentId ? modelPreference(S.target.agentId) : undefined;
@@ -1015,6 +1016,22 @@ ${REMOTE_STREAM_SCRIPT}
     if (after !== before) renderTargets();
     updateHeader();
     renderDrawerList();
+  }
+
+  function isListed(target){
+    return S.targets.some(function(t){ return targetKey(t.target) === targetKey(target); });
+  }
+
+  /* A chat whose agent was deleted goes on with another one of its kind, as in
+     the side panel: the one last picked here, else the first. "custom" is any
+     other program and not a kind, so there the user picks. */
+  function replaceDeletedAgent(){
+    var gone = S.target;
+    if (!gone || !gone.agentId || isListed(gone)) return;
+    var sameKind = gone.type === 'custom' ? [] : S.targets.map(function(t){ return t.target; }).filter(function(t){ return t.agentId && t.type === gone.type; });
+    var picked = storeGet(TARGET_KEY);
+    S.target = sameKind.filter(function(t){ return targetKey(t) === picked; })[0] || sameKind[0] || null;
+    S.modelId = S.target ? modelPreference(S.target.agentId) : undefined;
   }
 
   function defaultTarget(){
@@ -1972,6 +1989,12 @@ ${REMOTE_STREAM_SCRIPT}
         applyChoices(conv);
       }
       S.title = convTitle(conv);
+    }
+    // Deleted, or added on the computer since the list was read: only a new
+    // list can tell.
+    if (S.target && S.target.agentId && !isListed(S.target)) {
+      await loadTargets();
+      if (seq !== S.loadSeq) return;
     }
     refreshAccess();
     var stateFailed = false;
