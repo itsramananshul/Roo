@@ -115,27 +115,112 @@ const PAGE_ID_METHODS: ReadonlySet<PropertyKey> = new Set([
   'getSession',
 ])
 
+/** Raw commands that name or reach tabs and windows of the whole browser. */
+const BROWSER_WIDE = /^(?:Target\.|Browser\.(?!createTab$|getVersion$))/
+
+/** What a script may still use while a private tab is hidden from it. */
+const SCRIPT_MEMBERS: ReadonlySet<PropertyKey> = new Set([
+  ...PAGE_METHODS,
+  'pages',
+  'cdp',
+  'cdpJson',
+  'isConnected',
+  'connectionEpoch',
+])
+const SCRIPT_PAGE_MEMBERS: ReadonlySet<PropertyKey> = new Set([
+  ...PAGE_ID_METHODS,
+  'list',
+  'newPage',
+  'getActive',
+  'getInfo',
+  'getInfoByTarget',
+  'getInfoBySession',
+  'getTabId',
+  'refresh',
+  'resolveTabIds',
+])
+
+/** `target` without the members a script could find hidden tabs through. */
+function limited<T extends object>(
+  target: T,
+  allowed: ReadonlySet<PropertyKey>,
+  isLimited: () => boolean,
+  get: (property: PropertyKey, value: unknown) => unknown,
+): T {
+  const check = (property: PropertyKey) => {
+    if (typeof property !== 'string' || allowed.has(property)) return
+    if (property in target && isLimited()) {
+      throw new Error(
+        `browser.${property} is not available while a private window of the user is open. Use browser.pages.list() and the methods that take a page id.`,
+      )
+    }
+  }
+  return new Proxy(target, {
+    get(_, property) {
+      check(property)
+      return get(property, Reflect.get(target, property, target))
+    },
+    getOwnPropertyDescriptor(_, property) {
+      check(property)
+      return Reflect.getOwnPropertyDescriptor(target, property)
+    },
+  })
+}
+
 /** The session as a `run` script gets it: without the pages hidden from it. */
-export function withoutHiddenPages(ctx: Viewer): BrowserSession {
+export async function withoutHiddenPages(ctx: Viewer): Promise<BrowserSession> {
   const { session } = ctx
   if (typeof session.pages !== 'object' || session.pages === null) {
     return session
   }
+  let hasHidden = false
+  const look = async () => {
+    const all = await session.pages
+      .list?.({ includeHidden: true })
+      .catch(() => undefined)
+    if (all) hasHidden = all.some((page) => !visibleToCaller(ctx, page))
+  }
+  await look()
+
   const shown = <T extends PageInfo | null | undefined>(page: T) =>
     page && !visibleToCaller(ctx, page) ? undefined : page
   const refuseHidden = (pageId: unknown) => {
-    if (typeof pageId !== 'number') return
-    const info = session.pages.getInfo?.(pageId)
-    if (info && !shown(info)) throw new Error(`Unknown page ${pageId}.`)
+    if (typeof pageId !== 'number' || !session.pages.getInfo) return
+    // An unlisted id may be a private tab opened just now.
+    if (!shown(session.pages.getInfo(pageId))) {
+      throw new Error(`Unknown page ${pageId}. List pages to see what is open.`)
+    }
   }
-  const pages = new Proxy(session.pages, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target)
+  const refuseRaw = async (method: unknown, sessionId: unknown) => {
+    await look()
+    if (!hasHidden) return
+    const page =
+      typeof sessionId === 'string'
+        ? session.pages.getInfoBySession?.(sessionId)
+        : undefined
+    if (page && !shown(page)) throw new Error(`Unknown session ${sessionId}.`)
+    if (BROWSER_WIDE.test(String(method))) {
+      throw new Error(
+        `${method} is not available while a private window of the user is open. Use browser.pages.list() and the methods that take a page id.`,
+      )
+    }
+  }
+
+  const pages = limited(
+    session.pages,
+    SCRIPT_PAGE_MEMBERS,
+    () => hasHidden,
+    (property, value) => {
       if (typeof value !== 'function') return value
-      const call = (args: unknown[]) => Reflect.apply(value, target, args)
+      const call = (args: unknown[]) =>
+        Reflect.apply(value, session.pages, args)
       if (property === 'list') {
-        return async (...args: unknown[]) =>
-          ((await call(args)) as PageInfo[]).filter((page) => shown(page))
+        return async (...args: unknown[]) => {
+          const listed = (await call(args)) as PageInfo[]
+          const visible = listed.filter((page) => shown(page))
+          if (visible.length < listed.length) hasHidden = true
+          return visible
+        }
       }
       if (property === 'getActive') {
         return async () => shown((await call([])) as PageInfo | null) ?? null
@@ -144,7 +229,11 @@ export function withoutHiddenPages(ctx: Viewer): BrowserSession {
         return async (...args: unknown[]) =>
           shown((await call(args)) as PageInfo | undefined)
       }
-      if (property === 'getInfo') {
+      if (
+        property === 'getInfo' ||
+        property === 'getInfoByTarget' ||
+        property === 'getInfoBySession'
+      ) {
         return (...args: unknown[]) => shown(call(args) as PageInfo | undefined)
       }
       if (PAGE_ID_METHODS.has(property)) {
@@ -153,19 +242,27 @@ export function withoutHiddenPages(ctx: Viewer): BrowserSession {
           return call(args)
         }
       }
-      return value.bind(target)
+      return value.bind(session.pages)
     },
-  })
-  return new Proxy(session, {
-    get(target, property) {
+  )
+  return limited(
+    session,
+    SCRIPT_MEMBERS,
+    () => hasHidden,
+    (property, value) => {
       if (property === 'pages') return pages
-      const value = Reflect.get(target, property, target)
       if (typeof value !== 'function') return value
-      if (!PAGE_METHODS.has(property)) return value.bind(target)
+      if (property === 'cdp' || property === 'cdpJson') {
+        return async (...args: unknown[]) => {
+          await refuseRaw(args[0], args[2])
+          return Reflect.apply(value, session, args)
+        }
+      }
+      if (!PAGE_METHODS.has(property)) return value.bind(session)
       return (...args: unknown[]) => {
         refuseHidden(args[0])
-        return Reflect.apply(value, target, args)
+        return Reflect.apply(value, session, args)
       }
     },
-  })
+  )
 }
