@@ -8,7 +8,12 @@
 export const PROVIDER_MODEL_STATUS_QUERY_KEY = 'provider-model-status'
 
 export interface ScanRefreshAgentScan {
-  found: Array<{ kind: string; name: string; alreadyConfigured: boolean }>
+  found: Array<{
+    kind: string
+    name: string
+    alreadyConfigured: boolean
+    unavailableReason?: string
+  }>
   added: Array<{ kind: string; name: string; agentId: string }>
   failed: Array<{ kind: string; name: string; error: string }>
 }
@@ -57,9 +62,10 @@ export function formatScanRefreshSummary(
 ): ScanRefreshSummary {
   const failures: string[] = []
   const sentences: string[] = []
+  let skipped: string[] = []
 
   if (outcome.scan.ok) {
-    const { added, failed } = outcome.scan.data
+    const { added, failed, found } = outcome.scan.data
     sentences.push(
       added.length > 0
         ? `Found ${plural(added.length, 'new agent')} (${added
@@ -67,6 +73,11 @@ export function formatScanRefreshSummary(
             .join(', ')}).`
         : 'No new agents found.',
     )
+    skipped = found
+      .filter((item) => item.unavailableReason)
+      .map(
+        (item) => `${item.name} (${shortError(item.unavailableReason ?? '')})`,
+      )
     for (const item of failed) {
       failures.push(`adding ${item.name} (${shortError(item.error)})`)
     }
@@ -111,6 +122,10 @@ export function formatScanRefreshSummary(
   }
   sentences.push(`${models}.`)
 
+  if (skipped.length > 0) {
+    sentences.push(`Could not use ${skipped.join(', ')}.`)
+  }
+
   const stale = items.filter((item) => item.selectedModelListed === false)
   if (stale.length > 0) {
     sentences.push(
@@ -126,6 +141,6 @@ export function formatScanRefreshSummary(
         ? 'Scan & refresh finished with errors'
         : 'Scan & refresh complete',
     description: sentences.join(' '),
-    tone: failures.length > 0 ? 'warning' : 'success',
+    tone: failures.length > 0 || skipped.length > 0 ? 'warning' : 'success',
   }
 }
