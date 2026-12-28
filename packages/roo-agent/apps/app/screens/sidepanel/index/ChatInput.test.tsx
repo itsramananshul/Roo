@@ -610,3 +610,18 @@ describe('typing @ just before a word', () => {
     expect(text).toBe('compare @zebthese shops')
   })
 })
+
+describe('a very narrow composer', () => {
+  // At 200% zoom the panel is about 200 CSS px wide: the field needs a
+  // readable width of its own and the inline tools move to the line below.
+  it('lets the inline tools drop below the text field', async () => {
+    await open()
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    expect(field.className).toContain('min-w-[8rem]')
+    const row = field.parentElement
+    expect(row?.className).toContain('flex-wrap')
+    const tools = row?.querySelector('div')
+    expect(tools?.className).toContain('ml-auto')
+    expect(tools?.className).toContain('shrink-0')
+  })
+})
