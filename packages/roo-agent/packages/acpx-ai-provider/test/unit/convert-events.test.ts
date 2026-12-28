@@ -1107,7 +1107,7 @@ describe('status — plan', () => {
         tag: 'plan',
         text: 'Step 1',
         entries: [
-          { content: 'Step 1', status: 'completed' },
+          { content: 'Step\n 1', status: 'completed' },
           { content: 'Step 2', status: 'in_progress' },
           { content: 'Step 3', status: 'pending' },
         ],
@@ -1118,7 +1118,7 @@ describe('status — plan', () => {
       {
         type: 'reasoning-delta',
         id: 'id-1',
-        delta: '[Plan]\n✓ Step 1\n→ Step 2\n○ Step 3',
+        delta: '[Plan]\n\n- ✓ Step 1\n- → Step 2\n- ○ Step 3',
       },
       { type: 'reasoning-end', id: 'id-1' },
     ])
@@ -1136,7 +1136,14 @@ describe('status — plan', () => {
     const deltas = parts
       .filter((p) => p.type === 'reasoning-delta')
       .map((p) => p.delta)
-    expect(deltas).toEqual(['[Plan]\n○ Step 1', '[Plan] No tasks.'])
+    expect(deltas).toEqual(['[Plan]\n\n- ○ Step 1', '[Plan] No tasks.'])
+  })
+
+  test('says nothing about an empty plan when there was none', () => {
+    const t = newTranslator()
+    expect(
+      feed(t, [status({ tag: 'plan', text: 'updated', entries: [] })]),
+    ).toEqual([])
   })
 
   test('plan does not advance currentBlock state, so a follow-up text opens its own text block', () => {

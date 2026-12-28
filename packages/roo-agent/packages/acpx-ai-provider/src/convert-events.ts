@@ -454,7 +454,7 @@ export class EventTranslator {
       // properly start/end-paired. The `[Plan]` prefix lets consumers
       // distinguish plan announcements from the agent's chain-of-thought.
       // The whole task list is shown with ticks, and only when it changes.
-      const text = planEventText(event)
+      const text = planEventText(event, this.lastPlanText !== undefined)
       if (!text || text === this.lastPlanText) return []
       this.lastPlanText = text
       const id = this.generateId()
@@ -485,17 +485,23 @@ const PLAN_STATUS_MARK: Record<string, string> = {
   pending: '○',
 }
 
-/** The plan announcement as text, preferring the full task list with ticks. */
+/**
+ * The plan announcement as text, preferring the full task list with ticks. It
+ * is a Markdown list: thinking is drawn as Markdown, which joins plain lines.
+ */
 function planEventText(
   event: Extract<AcpRuntimeEvent, { type: 'status' }>,
+  hadPlan: boolean,
 ): string | undefined {
   if (event.entries) {
-    if (event.entries.length === 0) return '[Plan] No tasks.'
+    if (event.entries.length === 0) {
+      return hadPlan ? '[Plan] No tasks.' : undefined
+    }
     const lines = event.entries.map(
       (entry) =>
-        `${PLAN_STATUS_MARK[entry.status] ?? '○'} ${entry.content.trim()}`,
+        `- ${PLAN_STATUS_MARK[entry.status] ?? '○'} ${entry.content.trim().replace(/\s*\n\s*/g, ' ')}`,
     )
-    return `[Plan]\n${lines.join('\n')}`
+    return `[Plan]\n\n${lines.join('\n')}`
   }
   const trimmed = event.text.trim()
   return trimmed.length > 0 ? `[Plan] ${trimmed}` : undefined
