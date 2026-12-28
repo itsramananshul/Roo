@@ -11,7 +11,8 @@ import { defineTool, errorResult, textResult } from './framework'
  *
  * These are DevTools overrides: Chromium keeps them per browser context while
  * this CDP connection lives and drops them when it closes (or on `reset`).
- * Roo resets a conversation's own when its run ends (clearSitePermissions).
+ * Roo resets a conversation's own when its run ends, and an outside client's
+ * when it is gone (clearSitePermissions).
  * They never edit the user's saved site settings.
  *
  * Overrides are browser-wide, but each caller only takes back its own. CDP can
@@ -24,6 +25,8 @@ import { defineTool, errorResult, textResult } from './framework'
 interface PermissionOverride {
   /** '' = no identity. */
   caller: string
+  /** The handle of a client that did not name itself yet (TabCaller.newHandle). */
+  handle?: string
   origin: string
   name: PermissionName
   setting: 'granted' | 'denied'
@@ -80,6 +83,21 @@ async function replaceOverrides(
     ),
   ])
   overrides.list = kept
+}
+
+/** What the call that handed out `handle` set is now this named client's. */
+export function adoptSitePermissions(
+  session: BrowserSession,
+  handle: string,
+  callerId: string,
+): void {
+  const connection = (session as { protocol?: ProtocolApi }).protocol
+  const overrides = connection && overridesByConnection.get(connection)
+  for (const override of overrides?.list ?? []) {
+    if (override.handle !== handle) continue
+    override.caller = callerId
+    delete override.handle
+  }
 }
 
 /**
@@ -225,7 +243,14 @@ export const site_permissions = defineTool({
         setting,
         origin,
       })
-      overrides.list = [...others, { caller: me, origin, name, setting }]
+      const handle = ctx.caller?.newHandle
+      overrides.list = [
+        // Clients that did not name themselves are only told apart by handle.
+        ...overrides.list.filter(
+          (o) => !(o.caller === me && o.handle === handle && same(o)),
+        ),
+        { caller: me, ...(handle && { handle }), origin, name, setting },
+      ]
       return textResult(
         `${name} on ${origin}: ${setting}. Reload the page if it already asked.`,
         { origin, permission: name, setting },

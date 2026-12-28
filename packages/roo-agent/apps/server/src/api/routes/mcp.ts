@@ -38,7 +38,7 @@ interface McpRouteDeps {
     'createMcpServer' | 'validateLeaseToken'
   > & {
     onToolListChanged?: (listener: () => void) => () => void
-  }
+  } & Partial<Pick<BrowserMcpModule, 'endClientSession'>>
   createMcpTransport?: CreateMcpTransportFn
 }
 
@@ -199,6 +199,14 @@ export function createMcpRoutes(deps: McpRouteDeps) {
       status: 'ok',
       message: 'MCP server is running. Use POST to interact.',
     })
+  })
+
+  // The client is done with its session, for example because its program closes.
+  app.delete('/', (c) => {
+    const sessionId = c.req.header('mcp-session-id')?.trim()
+    if (!sessionId) return c.body(null, 400)
+    deps.browserMcp.endClientSession?.(sessionId)
+    return c.body(null, 204)
   })
 
   app.post('/', async (c) => {

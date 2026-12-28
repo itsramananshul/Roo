@@ -28,7 +28,8 @@
  * on every surface with nobody left to read the answer. ConversationRuns
  * calls `withdrawConversation` whenever a run ends (completed, stopped,
  * failed, or its client went away), which closes every open question of
- * that conversation and rejects any wait still pending on one.
+ * that conversation and rejects any wait still pending on one. A client outside
+ * Roo has no run: its question ends once nobody has waited for it for a while.
  */
 
 export const ASK_USER_KINDS = ['question', 'approval', 'takeover'] as const
@@ -123,6 +124,8 @@ interface PendingEntry {
   waiters: Set<Waiter>
   /** Waits that ran out of budget and are expected back with another call. */
   returning: number
+  /** Ends the question of a client outside Roo that does not come back. */
+  goneTimer?: ReturnType<typeof setTimeout>
   /**
    * An answer that arrived while no call was waiting (a client with a
    * per-call limit is between `ask_user_wait` calls). Kept until collected.
@@ -167,6 +170,13 @@ export interface AskUserWaitOptions {
    */
   budgetMs?: number
 }
+
+/**
+ * How long a question of a client outside Roo stays without a call waiting on
+ * it. Such a client is told to wait again at once and never says goodbye; its
+ * sign-in would keep the page locked for every chat.
+ */
+const CLIENT_GONE_MS = 5 * 60_000
 
 /** Largest delay a JavaScript timer accepts. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647
@@ -261,6 +271,8 @@ export class AskUserBroker {
     (conversationId: string) => void
   >()
 
+  constructor(private readonly clientGoneMs = CLIENT_GONE_MS) {}
+
   /**
    * Registers a question and waits for its answer. Rejects with an AbortError
    * when `signal` aborts (the user pressed Stop, or the MCP request was
@@ -324,6 +336,7 @@ export class AskUserBroker {
   ): Promise<AskUserWaitResult> {
     const entry = this.pending.get(id)
     if (!entry) return Promise.reject(new AskUserAbortedError())
+    clearTimeout(entry.goneTimer)
     if (entry.response) {
       this.pending.delete(id)
       return Promise.resolve({ status: 'answered', response: entry.response })
@@ -363,6 +376,7 @@ export class AskUserBroker {
           () => {
             cleanup()
             entry.returning += 1
+            this.endUnlessBack(id, entry)
             resolve({ status: 'waiting' })
           },
           Math.min(Math.max(budgetMs, 0), MAX_TIMER_DELAY_MS),
@@ -477,7 +491,16 @@ export class AskUserBroker {
   }
 
   private withdrawUnlessWanted(id: string, entry: PendingEntry): void {
-    if (entry.waiters.size === 0 && entry.returning === 0) this.withdraw(id)
+    if (entry.waiters.size > 0) return
+    if (entry.returning === 0) this.withdraw(id)
+    else this.endUnlessBack(id, entry)
+  }
+
+  private endUnlessBack(id: string, entry: PendingEntry): void {
+    if (entry.request.conversationId || entry.waiters.size > 0) return
+    clearTimeout(entry.goneTimer)
+    entry.goneTimer = setTimeout(() => this.withdraw(id), this.clientGoneMs)
+    entry.goneTimer.unref?.()
   }
 
   /**
@@ -497,6 +520,7 @@ export class AskUserBroker {
   withdraw(id: string): void {
     const entry = this.pending.get(id)
     if (!entry) return
+    clearTimeout(entry.goneTimer)
     this.pending.delete(id)
     // Any other call waiting on the same question ends too.
     for (const waiter of [...entry.waiters]) waiter.withdraw()

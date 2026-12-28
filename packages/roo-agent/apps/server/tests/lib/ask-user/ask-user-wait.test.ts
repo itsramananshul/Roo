@@ -103,6 +103,50 @@ describe('AskUserBroker.wait with a budget', () => {
   })
 })
 
+describe('a question of a client outside Roo that is gone', () => {
+  const GONE_MS = 40
+
+  it('ends once nobody has waited for it for a while', async () => {
+    const broker = new AskUserBroker(GONE_MS)
+    let released = 0
+    const request = broker.register(
+      { kind: 'takeover', question: 'Sign in' },
+      Date.now(),
+      { onWithdrawn: () => released++ },
+    )
+    // Still there for as long as the client keeps coming back.
+    for (let i = 0; i < 4; i++) {
+      await broker.wait(request.id, { budgetMs: BUDGET_MS })
+    }
+    expect(broker.list()).toHaveLength(1)
+
+    await Bun.sleep(GONE_MS * 2)
+    expect(broker.list()).toHaveLength(0)
+    expect(released).toBe(1)
+  })
+
+  it('is forgotten too when it was answered but never collected', async () => {
+    const broker = new AskUserBroker(GONE_MS)
+    const request = broker.register({ kind: 'question', question: 'Which?' })
+    await broker.wait(request.id, { budgetMs: BUDGET_MS })
+    broker.answer(request.id, { text: 'Work' })
+    await Bun.sleep(GONE_MS * 2)
+    expect(broker.get(request.id)).toBeUndefined()
+  })
+
+  it('stays when it belongs to a chat, whose run ends it', async () => {
+    const broker = new AskUserBroker(GONE_MS)
+    const request = broker.register({
+      conversationId: 'conv-1',
+      kind: 'question',
+      question: 'Which?',
+    })
+    await broker.wait(request.id, { budgetMs: BUDGET_MS })
+    await Bun.sleep(GONE_MS * 2)
+    expect(broker.list()).toHaveLength(1)
+  })
+})
+
 describe('ask_user and ask_user_wait under a call budget', () => {
   it('ask_user says to keep waiting; ask_user_wait returns the answer', async () => {
     const broker = new AskUserBroker()
