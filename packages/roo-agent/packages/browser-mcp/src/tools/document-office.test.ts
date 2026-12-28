@@ -382,6 +382,25 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('drops the picture marker and says pictures are not added', async () => {
+    expect(parseInline('![Chart](https://a.com/c.png)')).toEqual([
+      { text: 'Chart', link: 'https://a.com/c.png' },
+    ])
+    const result = await executeTool(
+      document_docx,
+      { markdown: 'See ![Chart](https://a.com/c.png) here' },
+      { session },
+    )
+    expect(paragraphs(await documentXml(pathOf(result)))).toEqual([
+      'See Chart here',
+    ])
+    const text = result.content
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('\n')
+    expect(text).toContain('1 picture(s)')
+    expect(text).toContain('not added')
+  })
+
   it('splits inline bold, italic, code and links', () => {
     expect(parseInline('a **b** *c* `d` [e](https://x.test)')).toEqual([
       { text: 'a ' },
