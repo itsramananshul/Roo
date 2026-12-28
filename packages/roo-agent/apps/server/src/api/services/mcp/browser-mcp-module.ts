@@ -15,6 +15,7 @@ import type {
   ToolDefinition,
 } from '@roo/browser-mcp/tools/framework'
 import { giveTabs } from '@roo/browser-mcp/tools/own-file'
+import { clearSitePermissions } from '@roo/browser-mcp/tools/site-permissions'
 import { releaseTabsLive } from '@roo/browser-mcp/tools/tab-guard'
 import { tabs } from '@roo/browser-mcp/tools/tabs'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
@@ -200,18 +201,21 @@ export class BrowserMcpModule {
       if (conversationId === undefined) return undefined
       const run = deps.conversationRuns.activeRun(conversationId)
       if (!run) return false
+      const isAsking = () =>
+        (deps.askUser ?? askUserBroker).list(conversationId).length > 0
       return {
         startedAt: run.startedAt,
         isBusy: () =>
           this.openCalls.has(conversationId) ||
           run.hasOpenToolCall() ||
-          (deps.askUser ?? askUserBroker).list(conversationId).length > 0,
+          isAsking(),
+        isAsking,
       }
     })
     deps.conversationRuns.onRunEnded?.((conversationId, tabIds) => {
-      tabOwnershipOf(deps.browserSession).clearCloseGrants(
-        conversationOwnerId(conversationId),
-      )
+      const ownerId = conversationOwnerId(conversationId)
+      tabOwnershipOf(deps.browserSession).clearCloseGrants(ownerId)
+      void clearSitePermissions(deps.browserSession, ownerId).catch(() => {})
       void this.releaseTabs(conversationId, tabIds)
     })
     deps.klavis?.onToolsChanged?.(() => this.notifyToolListChanged())

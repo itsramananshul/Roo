@@ -42,7 +42,7 @@ import {
 } from './multi-agent-browser.test-support'
 import { point } from './point'
 import { popups } from './popups'
-import { site_permissions } from './site-permissions'
+import { clearSitePermissions, site_permissions } from './site-permissions'
 import { tab_groups } from './tab-groups'
 import { tabs } from './tabs'
 import { windows } from './windows'
@@ -825,6 +825,24 @@ describe('site permissions with several agents', () => {
     ])
     await set(agent('b'), 'prompt')
     expect(browser.permissionCalls.at(-1)).toEqual({ op: 'reset' })
+  })
+  it('ends with the run that made them', async () => {
+    const browser = createMultiAgentBrowser()
+    const grant = (caller: TabCaller, origin: string) =>
+      executeTool(
+        site_permissions,
+        { action: 'set', origin, permission: 'camera', setting: 'grant' },
+        { session: browser.session, caller },
+      )
+    await grant(agent('a'), 'https://meet-a.example')
+    await grant(agent('b'), 'https://meet-b.example')
+    await clearSitePermissions(browser.session, agent('a').id)
+    expect(browser.permissionCalls.slice(2)).toMatchObject([
+      { op: 'reset' },
+      { op: 'set', origin: 'https://meet-b.example' },
+    ])
+    await clearSitePermissions(browser.session, agent('a').id)
+    expect(browser.permissionCalls).toHaveLength(4)
   })
   it('does not bring back overrides from before a browser restart', async () => {
     const browser = createMultiAgentBrowser()

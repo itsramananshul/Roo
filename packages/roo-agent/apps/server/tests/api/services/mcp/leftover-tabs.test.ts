@@ -237,18 +237,17 @@ describe("a tab from a chat's earlier turn", () => {
     expect(await listedForB()).toContain('[owner: user]')
   })
 
-  it('stays with its chat while a long browser call runs', async () => {
+  it('is free at once for the chat the user starts on it, also during a long call elsewhere', async () => {
     const { a, listedForB, takeAsB } = await leftoverTab()
     const running = a.call('run', {
       code: 'await new Promise((resolve) => setTimeout(resolve, 100))',
     })
-    expect(await listedForB()).toContain('in use by another agent')
-    expect((await takeAsB()).isError).toBe(true)
-    await running
     expect(await listedForB()).toContain('[owner: user]')
+    expect((await takeAsB()).isError).toBeFalsy()
+    await running
   })
 
-  it("stays with its chat while one of the agent's own commands runs", async () => {
+  it("is free too while one of the agent's own commands runs", async () => {
     const { a, listedForB, takeAsB } = await leftoverTab()
     await a.emit({
       type: 'tool-input-available',
@@ -256,21 +255,8 @@ describe("a tab from a chat's earlier turn", () => {
       toolName: 'Bash',
       input: { command: 'make' },
     })
-    expect(await listedForB()).toContain('in use by another agent')
-    expect((await takeAsB()).isError).toBe(true)
-    await a.emit({
-      type: 'tool-output-available',
-      toolCallId: 'build',
-      output: 'half',
-      preliminary: true,
-    })
-    expect(await listedForB()).toContain('in use by another agent')
-    await a.emit({
-      type: 'tool-output-available',
-      toolCallId: 'build',
-      output: 'done',
-    })
     expect(await listedForB()).toContain('[owner: user]')
+    expect((await takeAsB()).isError).toBeFalsy()
   })
 })
 
