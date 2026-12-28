@@ -223,7 +223,7 @@ export class ConversationPanelBroker {
       // tab. It can still close that front tab's native panel as a side
       // effect; restore only the front tab's own chat in that case.
       const isFrontOpen = this.localState.open[frontKey] !== undefined
-      if (isFrontOpen && !frontShown) {
+      if (isFrontOpen && (!frontShown || this.isRooPage(front))) {
         // A new chat, maybe with a message begun in it, stays that chat.
         await this.restoreOpenPanel(front)
       } else if (wasActive) {
@@ -697,6 +697,11 @@ export class ConversationPanelBroker {
     return !this.views[String(tab.id)]?.autoOpenId
   }
 
+  /** The start page and Roo's own pages: no chat opens a panel there by itself. */
+  private isRooPage(tab: PanelTabInfo): boolean {
+    return this.isShowingHomeChat(tab) || isExtensionAppUrl(tab.url)
+  }
+
   private async tabShowsConversation(
     tab: PanelTabInfo,
   ): Promise<string | undefined> {
@@ -811,7 +816,7 @@ export class ConversationPanelBroker {
       this.selections[key] ??
       this.views[key]?.conversationId ??
       this.localState.open[key]?.conversationId
-    if (shown)
+    if (shown && !this.isRooPage(tab))
       await this.openChatInTab(tab.id, shown, { tab, tabRemoved: true })
     else await this.restoreOpenPanel(tab)
   }
@@ -842,8 +847,7 @@ export class ConversationPanelBroker {
   ): Promise<void> {
     if (this.localState.closed[panelClosedKey(tabId, conversationId)]) return
     const tab = options.tab ?? (await this.safeGetTab(tabId))
-    if (!tab || this.isShowingHomeChat(tab) || isExtensionAppUrl(tab.url))
-      return
+    if (!tab || this.isRooPage(tab)) return
     if (await this.isTabPanelOpen(tabId)) return
     const key = String(tabId)
     if (this.closingPanels.has(tabId) && !options.tabRemoved) {
