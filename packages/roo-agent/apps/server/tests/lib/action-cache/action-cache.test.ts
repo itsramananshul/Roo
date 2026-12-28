@@ -415,6 +415,30 @@ describe('ActionCacheRecorder', () => {
     expect(recorder.isRecording('c3')).toBe(false)
   })
 
+  it('goes by the tab that opened, not by the page an agent names too', () => {
+    const recorder = new ActionCacheRecorder(createMemoryActionCacheStore())
+    const opened = {
+      toolName: 'tabs',
+      args: { action: 'new', url: 'https://x.test/a', page: 4 },
+      structured: { page: 9 },
+      isError: false,
+    }
+    // As a second tab it ends the recording.
+    const second = recorder.start('c6')
+    second.begin(playbookScope('pb-6', 's'))
+    second.observe(actCall({ kind: 'press', key: 'Tab' }))
+    second.observe(opened)
+    expect(second.isRecording).toBe(false)
+
+    // As the run's first tab it is the one the steps after it are for.
+    const first = recorder.start('c7')
+    first.begin(playbookScope('pb-7', 's'))
+    first.observe(opened)
+    const key = { page: 9, kind: 'press', key: 'Tab' }
+    expect(first.observe({ ...actCall(key), args: key })).toEqual([1])
+    expect(first.isRecording).toBe(true)
+  })
+
   it('abandons when the run opens a second tab', () => {
     const store = createMemoryActionCacheStore()
     const recorder = new ActionCacheRecorder(store)
