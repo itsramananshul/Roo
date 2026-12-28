@@ -27,6 +27,20 @@ describe('background tab replacement handling', () => {
   })
 })
 
+describe('background panel registration', () => {
+  it('is for the tab in front only', () => {
+    expect(backgroundSource).toContain('chrome.tabs.query({ active: true })')
+    const listener = (event: string) => {
+      const start = backgroundSource.indexOf(`${event}.addListener`)
+      return backgroundSource.slice(start, start + 200)
+    }
+    expect(listener('chrome.tabs.onCreated')).toContain(
+      'if (!tab.active) return',
+    )
+    expect(listener('chrome.tabs.onActivated')).toContain('preparePanel(tabId)')
+  })
+})
+
 describe('background panel close handling', () => {
   it('tells the broker of a close at once, without a delay of its own', () => {
     const listener = backgroundSource.slice(

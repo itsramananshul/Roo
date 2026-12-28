@@ -19,7 +19,7 @@ import {
 import {
   initializeSidePanelOptions,
   openSidePanel,
-  prepareTabSidePanel,
+  preparePanelInFront,
   toggleSidePanel,
 } from '@/lib/browser/toggleSidePanel'
 import { checkAndShowChangelog } from '@/lib/changelog/changelog-notifier'
@@ -106,24 +106,29 @@ export default defineBackground(() => {
 
   // Registration never opens a panel. Per-tab URLs let panels opened by the
   // native Alt+A shortcut identify their owner without following tab switches.
+  // Only the tab in front needs one, see preparePanelInFront.
   const preparePanel = (tabId: number) => {
-    void prepareTabSidePanel(tabId).catch(() => undefined)
+    void preparePanelInFront(tabId).catch(() => undefined)
   }
   void initializeSidePanelOptions()
     .then(async () => {
-      for (const tab of await chrome.tabs.query({})) {
+      for (const tab of await chrome.tabs.query({ active: true })) {
         if (tab.id !== undefined) preparePanel(tab.id)
       }
     })
     .catch(() => undefined)
   chrome.tabs.onCreated.addListener((tab) => {
+    if (!tab.active) return
     if (tab.id !== undefined) preparePanel(tab.id)
-    if (tab.active) rememberActiveTab(tab.windowId, tab.id)
+    rememberActiveTab(tab.windowId, tab.id)
   })
   // A discarded or prerendered tab reloads under a new id. Its own panel
   // registration, remembered chat and server routing follow it there.
   chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
-    preparePanel(addedTabId)
+    void chrome.tabs
+      .get(addedTabId)
+      .then((tab) => tab.active && preparePanel(addedTabId))
+      .catch(() => undefined)
     void withActiveTabs(async () => {
       const active = await conversationActiveTabsStorage.getValue()
       const next = { ...active }
@@ -157,6 +162,7 @@ export default defineBackground(() => {
   })
   // A chat that is open moves with the user to the run's own tab.
   chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+    preparePanel(tabId)
     rememberActiveTab(windowId, tabId)
     void conversationPanelBroker
       .noteTabActivated(tabId, windowId)
