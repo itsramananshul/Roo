@@ -303,12 +303,10 @@ async function closePages(ctx: ToolContext, ids: number[]) {
       refreshed ??
       ctx.session.pages.getInfo(pageId) ??
       (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
-    // Before the check below claims it: a tab of the user keeps their unsaved
-    // work, whoever closes it.
+    // A tab of the user keeps their unsaved work, also after the agent worked
+    // in it: only one the agent opened itself is its own to lose.
     const users =
-      ctx.caller &&
-      info &&
-      ownership.view(info.tabId, ctx.caller).kind !== 'you'
+      ctx.caller && info && !ownership.openedBy(info.tabId, ctx.caller)
     if (ctx.caller && info && typeof info.tabId === 'number') {
       const approved =
         !ownership.heldByOther(info.tabId, ctx.caller) &&
