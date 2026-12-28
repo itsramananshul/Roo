@@ -26,7 +26,6 @@ export type SessionModelConfig = Pick<
   | 'reasoningEffort'
   | 'reasoningSummary'
   | 'contextWindowSize'
-  | 'maxOutputTokens'
   | 'supportsImages'
   | 'supportsReasoning'
 >
@@ -52,7 +51,6 @@ export function sessionModelConfig(
     reasoningEffort: config.reasoningEffort,
     reasoningSummary: config.reasoningSummary,
     contextWindowSize: config.contextWindowSize,
-    maxOutputTokens: config.maxOutputTokens,
     supportsImages: config.supportsImages,
     supportsReasoning: config.supportsReasoning,
   }
