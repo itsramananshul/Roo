@@ -540,6 +540,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   existingAttachmentCount: attachments.length,
                   attach: (files) => addFiles(files),
                   onError: onAttachmentError,
+                  onAttachDisabled: () => {
+                    onAttachmentError?.(
+                      !onAddFiles
+                        ? 'Files can’t be attached in the full-page chat yet.'
+                        : isBusy
+                          ? 'Attach files after Roo finishes this reply.'
+                          : 'Files can’t be attached right now.',
+                    )
+                  },
                 })
                 if (result.preventDefault) event.preventDefault()
                 if (result.pending) {
