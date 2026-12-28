@@ -25,7 +25,9 @@ import { withFileLock } from '../file-lock'
 import { logger } from '../logger'
 import {
   getSecretVault,
+  KEY_ASIDE_PREFIX,
   type SecretVault,
+  STORAGE_STATES_ASIDE_PREFIX,
   vaultDir,
   writePrivateFile,
 } from './secret-vault'
@@ -203,13 +205,23 @@ export class TotpStore {
   /** Damaged files that were set aside and not deleted by the user yet. */
   private setAsideFiles(): string[] {
     const dir = dirname(this.path)
+    const prefixes = [
+      SET_ASIDE_PREFIX,
+      KEY_ASIDE_PREFIX,
+      STORAGE_STATES_ASIDE_PREFIX,
+    ]
     try {
       return readdirSync(dir)
-        .filter((name) => name.startsWith(SET_ASIDE_PREFIX))
+        .filter((name) => prefixes.some((prefix) => name.startsWith(prefix)))
         .map((name) => join(dir, name))
     } catch {
       return []
     }
+  }
+
+  /** Reports or recovers a missing or damaged vault key before reading. */
+  async recover(): Promise<void> {
+    await this.vault.recover()
   }
 
   /** The keys to change, straight from the file. Only while it is locked. */

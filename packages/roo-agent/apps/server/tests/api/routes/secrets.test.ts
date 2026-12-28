@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSecretsRoutes } from '../../../src/api/routes/secrets'
@@ -17,9 +24,9 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
 })
 
-function app() {
-  const dir = mkdtempSync(join(tmpdir(), 'roo-secrets-routes-'))
-  dirs.push(dir)
+function app(existingDir?: string) {
+  const dir = existingDir ?? mkdtempSync(join(tmpdir(), 'roo-secrets-routes-'))
+  if (!existingDir) dirs.push(dir)
   const vault = new SecretVault(fileKeyProvider(dir))
   const totp = new TotpStore(dir, vault)
   const states = new StorageStateStore(dir, vault)
@@ -116,6 +123,67 @@ describe('/secrets', () => {
     // What the message advises works without a restart.
     rmSync(path)
     expect((await add()).status).toBe(201)
+  })
+
+  it('reports a missing key, keeps old encrypted files aside and saves new entries again', async () => {
+    const first = app()
+    const { dir } = first
+    await first.routes.request('/totp', json({ site: 'github.com', key: KEY }))
+    await first.states.save('Example login', {
+      version: 1,
+      url: 'https://example.com/home',
+      origin: 'https://example.com',
+      cookies: [],
+      localStorage: [],
+      sessionStorage: [],
+    })
+    const totpPath = join(dir, 'totp.json')
+    const statesDir = join(dir, 'storage-states')
+    const savedTotp = readFileSync(totpPath, 'utf8')
+    const savedStates = readdirSync(statesDir)
+    const keyPath = join(dir, 'vault.key')
+    rmSync(keyPath)
+
+    // New stores on the folder have no key cached from before the file went away.
+    const { routes } = app(dir)
+    const listed = (await (await routes.request('/totp')).json()) as {
+      entries: unknown[]
+      damagedFiles?: string[]
+    }
+    expect(listed.entries).toEqual([])
+    // Reading the settings must not make a new key in place of the old one.
+    expect(existsSync(keyPath)).toBe(false)
+    const keptTotp = listed.damagedFiles?.find((file) =>
+      file.includes('totp.json.corrupt-'),
+    )
+    const keptStates = listed.damagedFiles?.find((file) =>
+      file.includes('storage-states.corrupt-'),
+    )
+    expect(keptTotp).toBeDefined()
+    expect(keptStates).toBeDefined()
+    expect(readFileSync(keptTotp ?? '', 'utf8')).toBe(savedTotp)
+    expect(readdirSync(keptStates ?? '')).toEqual(savedStates)
+    expect(
+      (
+        (await (await routes.request('/storage-states')).json()) as unknown as {
+          states: unknown[]
+        }
+      ).states,
+    ).toEqual([])
+
+    const added = await routes.request(
+      '/totp',
+      json({ site: 'new.example', key: KEY }),
+    )
+    expect(added.status).toBe(201)
+    expect(existsSync(keyPath)).toBe(true)
+    const body = (await added.json()) as {
+      settings: { entries: Array<{ site: string }> }
+    }
+    expect(body.settings.entries.map((entry) => entry.site)).toEqual([
+      'new.example',
+    ])
+    expect(existsSync(keptTotp ?? '')).toBe(true)
   })
 
   it('rejects a bad setup key with a readable error', async () => {
