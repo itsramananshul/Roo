@@ -113,6 +113,22 @@ export function beginChallengeHandoff(
   return handoff
 }
 
+/** The browser gave the tab a new id; the user is still working in it. */
+export function moveChallengeHandoff(
+  session: object,
+  fromPageId: number,
+  toPageId: number,
+): void {
+  const registry = registryFor(session)
+  const handoff = registry.get(fromPageId)
+  if (!handoff) return
+  stopWatchingNavigation(handoff)
+  registry.delete(fromPageId)
+  handoff.pageId = toPageId
+  registry.set(toPageId, handoff)
+  watchNavigation(session, toPageId, handoff)
+}
+
 /** The user answered: no one is waiting on the page any more. */
 export function markChallengeHandoffAnswered(
   session: object,
@@ -132,6 +148,8 @@ export function settleChallengeHandoff(
   if (!handoff) return undefined
   handoff.state = stillShowing ? 'unsolved' : 'solved'
   if (stillShowing) handoff.provider = stillShowing.provider
+  // A moved tab could not be watched before Roo was connected to it again.
+  if (!unpublishers.has(handoff)) watchNavigation(session, pageId, handoff)
   return handoff
 }
 

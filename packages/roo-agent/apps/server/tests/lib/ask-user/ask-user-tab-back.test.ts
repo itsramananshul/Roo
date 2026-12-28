@@ -13,6 +13,10 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
+import {
+  challengeHandoffOf,
+  handoffBlocksCall,
+} from '@roo/browser-mcp/tools/challenge-handoff'
 import { executeTool, type ToolResult } from '@roo/browser-mcp/tools/framework'
 import { AskUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
 import {
@@ -24,8 +28,9 @@ const PAGE = 3
 const TAB = 43
 const caller = { id: 'conversation:conv-1', label: 'run' }
 
-function loginSession(): BrowserSession {
-  const info = { pageId: PAGE, tabId: TAB, url: 'https://login.example/' }
+function loginSession(
+  info = { pageId: PAGE, tabId: TAB, url: 'https://login.example/' },
+): BrowserSession {
   return {
     protocol: {},
     pages: {
@@ -151,6 +156,82 @@ describe('a tab the user closes instead of answering', () => {
     expect(request).toBeDefined()
     broker.answer(request.id, { declined: true })
     await pending
+  })
+})
+
+describe('a tab the browser gives a new id during the sign-in', () => {
+  for (const [name, newPage] of [
+    ['with a new page id', 9],
+    ['with the same page id', PAGE],
+  ] as const) {
+    it(`keeps the card, the lock and the way back, ${name}`, async () => {
+      const info = { pageId: PAGE, tabId: TAB, url: 'https://login.example/' }
+      const session = loginSession(info)
+      const broker = new AskUserBroker()
+      const ask = createAskUserToolFactory({
+        broker,
+        snapshotPage: async (_ctx, page) => `\nsnapshot of ${page}`,
+        tabCheckMs: 2,
+      })({ conversationId: 'conv-1', getBrowserContext: () => undefined })
+      const ownership = tabOwnershipOf(session)
+      ownership.claim(TAB, caller)
+      const pending = executeTool(
+        ask,
+        { kind: 'takeover', question: 'Please sign in.', page: PAGE },
+        { session, caller } as never,
+      )
+      while (broker.list('conv-1').length === 0) await Bun.sleep(1)
+      const [{ id }] = broker.list('conv-1')
+
+      // Twice, since a tab can be put to sleep more than once.
+      for (const tabId of [77, 78]) {
+        const from = info.tabId
+        Object.assign(info, { pageId: newPage, tabId })
+        ownership.replaceTab(from, tabId)
+        await Bun.sleep(20)
+      }
+
+      expect(broker.list('conv-1')).toMatchObject([
+        { id, page: { pageId: newPage, tabId: 78 } },
+      ])
+      expect(handoffBlocksCall(session, 'act', { page: newPage })).toContain(
+        'the user is',
+      )
+
+      broker.answer(id, { done: true })
+      const text = textOf(await pending)
+      expect(text).toContain(`Page ${newPage} is yours again`)
+      expect(text).toContain(`snapshot of ${newPage}`)
+      expect(handoffBlocksCall(session, 'act', { page: newPage })).toBeNull()
+      expect(ownership.checkDrive(78, caller).ok).toBe(true)
+      if (newPage !== PAGE) {
+        expect(challengeHandoffOf(session, PAGE)).toBeUndefined()
+      }
+    })
+  }
+
+  it('still notices when the user closes it afterwards', async () => {
+    const info = { pageId: PAGE, tabId: TAB, url: 'https://login.example/' }
+    const session = loginSession(info)
+    const broker = new AskUserBroker()
+    const ask = createAskUserToolFactory({
+      broker,
+      snapshotPage: async () => '',
+      tabCheckMs: 2,
+    })({ conversationId: 'conv-1', getBrowserContext: () => undefined })
+    const pending = executeTool(
+      ask,
+      { kind: 'takeover', question: 'Please sign in.', page: PAGE },
+      { session, caller } as never,
+    )
+    while (broker.list('conv-1').length === 0) await Bun.sleep(1)
+    Object.assign(info, { pageId: 9, tabId: 77 })
+    tabOwnershipOf(session).replaceTab(TAB, 77)
+    await Bun.sleep(20)
+    session.pages.list = async () => []
+
+    expect(textOf(await pending)).toContain('closed the tab')
+    expect(handoffBlocksCall(session, 'act', { page: 9 })).toBeNull()
   })
 })
 

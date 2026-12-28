@@ -390,6 +390,14 @@ export class AskUserBroker {
     return { ok: true }
   }
 
+  /** The page of an open question is the same tab under a new id. */
+  movePage(id: string, page: AskUserPage): void {
+    const entry = this.pending.get(id)
+    if (!entry) return
+    entry.request.page = page
+    if (!entry.response) this.emit()
+  }
+
   /** Ends a takeover whose tab the user closed: nobody can press Done there. */
   tabClosed(id: string): void {
     const entry = this.pending.get(id)

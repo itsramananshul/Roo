@@ -134,6 +134,9 @@ export class TabOwnership {
    * the tab, so the same run still cannot take back what it gave away.
    */
   private readonly handedBack = new Map<number, Map<string, number>>()
+  private readonly replacedListeners = new Set<
+    (fromTabId: number, toTabId: number) => void
+  >()
   private liveness:
     | ((ownerId: string) => OwnerRun | boolean | undefined)
     | undefined
@@ -602,6 +605,23 @@ export class TabOwnership {
    */
   replaceTab(fromTabId: number, toTabId: number): void {
     if (fromTabId === toTabId) return
+    this.moveRecords(fromTabId, toTabId)
+    for (const listener of [...this.replacedListeners]) {
+      listener(fromTabId, toTabId)
+    }
+  }
+
+  /** Tells about each tab the browser gives a new id. Returns the unsubscribe. */
+  onReplaced(
+    listener: (fromTabId: number, toTabId: number) => void,
+  ): () => void {
+    this.replacedListeners.add(listener)
+    return () => {
+      this.replacedListeners.delete(listener)
+    }
+  }
+
+  private moveRecords(fromTabId: number, toTabId: number): void {
     const claim = this.claims.get(fromTabId)
     const grant = this.closeGrants.get(fromTabId)
     const handedBack = this.handedBack.get(fromTabId)
