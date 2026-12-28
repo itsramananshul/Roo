@@ -76,6 +76,22 @@ function streamTextWith(
 }
 
 describe('refinePrompt', () => {
+  it('tells the truth about what a scheduled task can ask', async () => {
+    let system = ''
+    await refinePrompt(
+      { ...BASE_CONFIG },
+      REQUEST,
+      undefined,
+      streamTextFrom((args) => {
+        system = (args as { system?: string }).system ?? ''
+        return { textStream: streamOfChunks(['ok']) }
+      }),
+    )
+    expect(system).not.toMatch(/can't ask/)
+    expect(system).toContain('only for what only they have')
+    expect(system).toContain('24 hours')
+  })
+
   it('returns success: false when the stream throws before yielding anything', async () => {
     const result = await refinePrompt(
       { ...BASE_CONFIG },
