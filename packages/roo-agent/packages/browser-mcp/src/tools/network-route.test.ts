@@ -24,6 +24,12 @@ function route(partial: Partial<NetworkRoute>): NetworkRoute {
 }
 
 describe('network routes', () => {
+  it('says that routes and offline end with the run', () => {
+    expect(network_route.description).toContain(
+      'Routes and offline last until removed or your run ends.',
+    )
+  })
+
   it('matches globs the way Fetch patterns do', () => {
     const re = globToRegExp('*://*.example.com/api/*')
     expect(re.test('https://www.example.com/api/items?x=1')).toBe(true)

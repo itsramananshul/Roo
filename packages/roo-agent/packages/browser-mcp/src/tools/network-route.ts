@@ -33,7 +33,8 @@ import { wrapUntrusted } from './trust-boundary'
  * CDP Fetch interception: Fetch.enable is called with one pattern per route,
  * so only candidate requests pause; each paused request goes to the first
  * matching route (block / fulfil with a stub / rewrite request headers) or is
- * continued untouched. Routes last until removed or the session detaches.
+ * continued untouched. Routes last until removed, the agent's run ends or the
+ * session detaches.
  */
 
 const MAX_ROUTES = 50
@@ -335,7 +336,7 @@ const headerMap = z.record(z.string().max(200), z.string().max(8_000))
 export const network_route = defineTool({
   name: 'network_route',
   description:
-    'Change what one page\'s requests do, then reload or act to see the effect. `add` a route for requests whose URL matches `urlPattern` (glob, * and ?), optionally filtered by method/resourceType: effect "block" fails them, "fulfill" answers with a stub (status, body, contentType, responseHeaders) without hitting the server, "headers" rewrites request headers (empty value removes one). `list`/`remove`/`clear` manage routes. `offline`/`online` cut or restore the page\'s network. `replay` re-sends a request captured by `network` (by requestId) from the page itself with the user\'s cookies; same-origin only, optional method/body/headers overrides. Routes last until removed.',
+    'Change what one page\'s requests do, then reload or act to see the effect. `add` a route for requests whose URL matches `urlPattern` (glob, * and ?), optionally filtered by method/resourceType: effect "block" fails them, "fulfill" answers with a stub (status, body, contentType, responseHeaders) without hitting the server, "headers" rewrites request headers (empty value removes one). `list`/`remove`/`clear` manage routes. `offline`/`online` cut or restore the page\'s network. `replay` re-sends a request captured by `network` (by requestId) from the page itself with the user\'s cookies; same-origin only, optional method/body/headers overrides. Routes and offline last until removed or your run ends.',
   input: z
     .object({
       page: z.number().int().describe('Page id from `tabs`.'),
