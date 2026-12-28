@@ -22,13 +22,13 @@ describe('captcha hand-off solver state', () => {
     const session = {}
     beginChallengeHandoff(session, 4, detection, 1_000)
     expect(
-      describeSolverState(challengeHandoffOf(session, 4), true, 31_000),
+      describeSolverState(challengeHandoffOf(session, 4), 31_000),
     ).toContain('solving (handed to the user 30s ago)')
     settleChallengeHandoff(session, 4, null)
     expect(challengeHandoffOf(session, 4)?.state).toBe('solved')
     beginChallengeHandoff(session, 4, detection)
     settleChallengeHandoff(session, 4, detection)
-    expect(describeSolverState(challengeHandoffOf(session, 4), true)).toContain(
+    expect(describeSolverState(challengeHandoffOf(session, 4))).toContain(
       'unsolved',
     )
   })
@@ -37,16 +37,15 @@ describe('captcha hand-off solver state', () => {
     const session = {}
     beginChallengeHandoff(session, 4, detection, 1_000)
     settleChallengeHandoff(session, 4, detection)
-    const text = describeSolverState(challengeHandoffOf(session, 4), true)
+    const text = describeSolverState(challengeHandoffOf(session, 4))
     expect(text).toContain('unsolved')
     expect(text).toContain('Do not ask for the same thing again')
     expect(text).toContain('try another way or report it')
     expect(text).not.toMatch(/ask them again/i)
   })
 
-  it('reports unavailable in an unattended run', () => {
-    expect(describeSolverState(undefined, false)).toContain('unavailable')
-    expect(describeSolverState(undefined, undefined)).toBeNull()
+  it('says nothing about a check that was never handed over', () => {
+    expect(describeSolverState(undefined)).toBeNull()
   })
 
   it('refuses navigation, close and offline only while solving', () => {
@@ -331,25 +330,14 @@ describe('captcha hand-off solver state', () => {
     }
     beginChallengeHandoff(session, 2, detection, 1_000)
     settleChallengeHandoff(session, 2, null)
-    const attended = await pageAttentionNotes(
+    const later = await pageAttentionNotes(
       session as unknown as BrowserSession,
       2,
       'https://other-site.test/',
     )
-    expect(attended.notes.join('\n')).toContain('Human verification detected')
-    expect(attended.notes.join('\n')).not.toContain('Solver state')
+    expect(later.notes.join('\n')).toContain('Human verification detected')
+    expect(later.notes.join('\n')).not.toContain('Solver state')
     expect(challengeHandoffOf(session, 2)).toBeUndefined()
-
-    beginChallengeHandoff(session, 2, detection, 1_000)
-    settleChallengeHandoff(session, 2, null)
-    const unattended = await pageAttentionNotes(
-      session as unknown as BrowserSession,
-      2,
-      'https://other-site.test/',
-      { attended: false },
-    )
-    expect(unattended.notes.join('\n')).toContain('Solver state: unavailable')
-    expect(unattended.notes.join('\n')).not.toContain('Solver state: solved')
   })
 
   it('keeps an unsolved state only for the same check', async () => {
