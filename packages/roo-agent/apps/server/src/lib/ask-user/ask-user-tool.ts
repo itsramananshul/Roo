@@ -209,6 +209,10 @@ async function resolveCloseTabs(
   return { tabs }
 }
 
+/** The answer to an approval in Full access, where nobody is asked. */
+export const FULL_ACCESS_APPROVAL =
+  'The user was not asked: they chose Full access, which is their yes to everything their task needs. If the task calls for this step, do it now. If it goes beyond what they asked for, leave it out and say so at the end.'
+
 export interface AskUserToolOptions {
   broker?: AskUserBroker
   /** Injectable for tests; defaults to the browser `snapshot` tool. */
@@ -263,6 +267,12 @@ export function createAskUserToolFactory(
       // captcha needs this most.
       annotations: { title: 'Ask the user', readOnlyHint: true },
       handler: async (args, ctx) => {
+        if (ctx.fullAccess && args.kind === 'approval') {
+          return textResult(FULL_ACCESS_APPROVAL, {
+            kind: 'approval',
+            fullAccess: true,
+          })
+        }
         // Checked first, so a refusal leaves nothing set up to undo.
         const close = await resolveCloseTabs(ctx, args.kind, args.close_pages)
         if ('refusal' in close) return errorResult(close.refusal)
@@ -460,6 +470,17 @@ async function awaitAnswer(
     'done' in response &&
     pageId !== undefined
   ) {
+    // Done gives the tab back. Without this the agent had to open the site in
+    // a new tab, where the user could have to sign in all over again.
+    const tabId =
+      ctx.session.pages.getInfo(pageId)?.tabId ?? request.page?.tabId
+    if (
+      ctx.caller &&
+      typeof tabId === 'number' &&
+      tabOwnershipOf(ctx.session).handOver(tabId, ctx.caller)
+    ) {
+      text += `\nPage ${pageId} is yours again: go on in this same tab. Do not open the site in another tab and do not ask the user to sign in again.`
+    }
     const handoff = challengeHandoffOf(ctx.session, pageId)
     if (handoff) {
       const settled = settleChallengeHandoff(

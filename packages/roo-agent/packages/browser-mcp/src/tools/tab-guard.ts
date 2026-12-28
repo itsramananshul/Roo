@@ -94,8 +94,8 @@ export async function checkTabDrive(
   const handedOff =
     decision.claim?.mark === 'handoff' && decision.claim.ownerId === caller.id
   return handedOff
-    ? `Page ${pageId} was handed off to the user and is theirs now. To keep working, open a new tab with tabs action="new", or ask the user (ask_user) to hand it back by attaching it to their message.`
-    : `Page ${pageId} is the user's own tab, which agents do not drive unless the user hands it over (starts the task on it or attaches it to the message). Open your own copy with tabs action="new" and its URL from tabs list, or ask the user (ask_user kind "takeover") to do this step.`
+    ? `Page ${pageId} was handed off to the user and is theirs now. To keep working, open a new tab with tabs action="new", or ask the user once with ask_user kind "takeover" for this page: when they press Done, it is yours again.`
+    : `Page ${pageId} is the user's own tab, which agents do not drive unless the user hands it over (starts the task on it or attaches it to the message). Open your own copy with tabs action="new" and its URL from tabs list, or ask the user (ask_user kind "takeover") to do this step; when they press Done, the page is yours to go on in.`
 }
 
 /**

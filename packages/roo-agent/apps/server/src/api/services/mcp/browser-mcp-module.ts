@@ -48,6 +48,7 @@ import {
   conversationCaller,
   conversationIdOfOwner,
   conversationOwnerId,
+  grantedTabIds,
 } from './tab-caller'
 
 export { ROO_TOOL_LEASE_HEADER } from '../../../lib/browser-tool-lease'
@@ -239,8 +240,16 @@ export class BrowserMcpModule {
     return {
       token: record.token,
       updateBrowserContext: (browserContext) => {
-        if (this.leases.get(record.token) === record) {
-          record.browserContext = browserContext
+        if (this.leases.get(record.token) !== record) return
+        record.browserContext = browserContext
+        for (const tabId of grantedTabIds(
+          this.deps.browserSession,
+          browserContext,
+        )) {
+          tabOwnershipOf(this.deps.browserSession).renewGrant(
+            tabId,
+            conversationOwnerId(record.conversationId),
+          )
         }
       },
       updateTurn: (turn) => {
@@ -388,6 +397,7 @@ export class BrowserMcpModule {
             conversationId: lease.conversationId,
             label: run?.tabGroup?.title,
             browserContext: lease.browserContext,
+            fullAccess: modeAtCall === 'full',
           }),
           ...(run && { attended: run.panelsVisible }),
           ...(modeAtCall && {
