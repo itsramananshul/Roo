@@ -389,17 +389,30 @@ export class BrowserImportService {
         seenNames.set(profileName, seen + 1)
         // The first keeps the old folder title, so a folder imported earlier
         // is reused; the next ones are named by their profile folder.
-        if (seen > 0) profileName = `${profileName} (${profile.id})`
+        if (seen > 0) {
+          profileName = `${profileName} (${profile.id})`
+          // Another profile may have been given that very name.
+          while (nameCounts.has(profileName))
+            profileName = `${profileName} (${profile.id})`
+        }
       }
       return {
         browser,
         root,
         profile,
-        source: makeSource(browser, profile.id, profileName, several, profile),
+        source: {
+          ...makeSource(browser, profile.id, profileName, several, profile),
+          ...(profileName !== profile.name && {
+            earlierFolderTitle: folderTitle(browser, profile.name),
+          }),
+        },
       }
     })
   }
 }
+
+const folderTitle = (browser: BrowserDefinition, profileName?: string) =>
+  `Imported from ${browser.name}${profileName ? ` (${profileName})` : ''}`
 
 function makeSource(
   browser: BrowserDefinition,
@@ -421,8 +434,8 @@ function makeSource(
     profileId,
     profileName,
     importFolderTitle: nameTheProfile
-      ? `Imported from ${browser.name} (${profileName})`
-      : `Imported from ${browser.name}`,
+      ? folderTitle(browser, profileName)
+      : folderTitle(browser),
     data,
   }
 }
