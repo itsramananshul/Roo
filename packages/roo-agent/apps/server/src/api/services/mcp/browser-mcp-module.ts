@@ -9,6 +9,7 @@ import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { createBrowserMcpServer } from '@roo/browser-mcp/mcp-server'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { forgetUserAsked } from '@roo/browser-mcp/tools/challenge-handoff'
 import { downloadsOf } from '@roo/browser-mcp/tools/downloads-tracker'
 import type {
   ToolContext,
@@ -216,6 +217,7 @@ export class BrowserMcpModule {
     deps.conversationRuns.onRunEnded?.((conversationId, tabIds) => {
       const ownerId = conversationOwnerId(conversationId)
       tabOwnershipOf(deps.browserSession).clearCloseGrants(ownerId)
+      forgetUserAsked(deps.browserSession, ownerId)
       void clearSitePermissions(deps.browserSession, ownerId).catch(() => {})
       void this.releaseTabs(conversationId, tabIds)
     })

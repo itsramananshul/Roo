@@ -1,4 +1,5 @@
 import { z } from 'zod/v4'
+import { wasUserAsked } from './challenge-handoff'
 import { describeConsent } from './consent/dismiss'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
@@ -123,15 +124,22 @@ export const web_read = defineTool({
     if (outcome.walls?.blocked) {
       header.push(`Detected: ${outcome.walls.matched.join(', ')}`)
     }
+    const wasAsked = [outcome.sourceUrl, args.url].some(
+      (url) => url && wasUserAsked(ctx.session, ctx.caller?.id, url),
+    )
     if (outcome.status === 'captcha') {
       header.push(
-        'captcha: hand off to the user. A bot check blocks this page; ask the user to solve it in the open tab, then read it again with `page`.',
+        wasAsked
+          ? 'captcha: a bot check blocks this page. The user was already asked about this site in this run, so do not ask again: use another source or report it.'
+          : 'captcha: hand off to the user. A bot check blocks this page; ask the user to solve it in the open tab, then read it again with `page`.',
       )
       return textResult(header.join('\n'), { ...structured, contentLength: 0 })
     }
     if (outcome.status === 'login_required') {
       header.push(
-        'login required: the site asks to sign in. Ask the user to sign in in the open tab (never enter credentials yourself), then read again.',
+        wasAsked
+          ? 'login required: the site asks to sign in. The user was already asked about this site in this run, so do not ask again: read the tab they used with `page`, use another source or report it.'
+          : 'login required: the site asks to sign in. Ask the user to sign in in the open tab (never enter credentials yourself), then read again.',
       )
       return textResult(header.join('\n'), { ...structured, contentLength: 0 })
     }

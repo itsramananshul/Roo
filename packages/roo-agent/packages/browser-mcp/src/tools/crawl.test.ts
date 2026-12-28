@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseHTML } from 'linkedom'
+import { noteUserAsked } from './challenge-handoff'
 import { crawl } from './crawl'
 import {
   detailPairsInPage,
@@ -1433,6 +1434,24 @@ describe('crawl tool', () => {
     const data = result.structuredContent as Structured
     expect(data.stopReason).toBe('login')
     expect(textOf(result)).toContain('sign-in page (/login)')
+  })
+
+  it('does not send the agent back to a user who was already asked', async () => {
+    const signIn = wallSite('')
+    signIn['https://wall.test/list?page=2'] = { body: '', redirect: '/login' }
+    for (const site of [signIn, wallSite(CAPTCHA_PAGE)]) {
+      const { session } = createFakeBrowser(site)
+      const args = { url: 'https://wall.test/list?page=1', fields: ['name'] }
+      const run = async () =>
+        textOf(
+          await executeTool(crawl, { ...args, resume: false }, { session }),
+        )
+      expect(await run()).toMatch(/ask the user to/i)
+      noteUserAsked(session, undefined, 4, ['https://wall.test/'], false)
+      const again = await run()
+      expect(again).toContain('do not ask again')
+      expect(again).not.toMatch(/ask the user to/i)
+    }
   })
 
   describe('when the start page redirects to www', () => {

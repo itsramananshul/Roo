@@ -149,6 +149,95 @@ export function challengeHandoffOf(
   return registryFor(session).get(pageId)
 }
 
+/** A page the user was asked to do a step on, and answered about. */
+interface AskedPage {
+  pageId: number
+  /** The step may have started on one site and ended on another (a login). */
+  hosts: Set<string>
+  /** The user could not get past it, so another tab of the site is no help. */
+  failed: boolean
+}
+
+/**
+ * What each caller's run has already asked the user to do in the browser.
+ * Kept apart from the hand-off, which ends when the tab loads another page:
+ * a reload that shows the same check again must not send the user back to it.
+ */
+const askedPages = new WeakMap<object, Map<string, AskedPage[]>>()
+
+function askedBy(session: object): Map<string, AskedPage[]> {
+  const key =
+    ((session as { protocol?: unknown }).protocol as object | undefined) ??
+    session
+  let asked = askedPages.get(key)
+  if (!asked) {
+    asked = new Map()
+    askedPages.set(key, asked)
+  }
+  return asked
+}
+
+function hostOf(url: string | undefined): string {
+  try {
+    return new URL(url ?? '').hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+/** The user answered a takeover of this page, with Done or that they can't. */
+export function noteUserAsked(
+  session: object,
+  callerId: string | undefined,
+  pageId: number,
+  urls: ReadonlyArray<string | undefined>,
+  failed: boolean,
+): void {
+  const asked = askedBy(session)
+  const mine = asked.get(callerId ?? '') ?? []
+  asked.set(callerId ?? '', mine)
+  mine.push({ pageId, hosts: new Set(urls.map(hostOf)), failed })
+}
+
+/** Where the page stands after Done, and whether the check is still there. */
+export function noteAskedOutcome(
+  session: object,
+  callerId: string | undefined,
+  pageId: number,
+  url: string | undefined,
+  failed: boolean,
+): void {
+  const entry = askedBy(session)
+    .get(callerId ?? '')
+    ?.findLast((page) => page.pageId === pageId)
+  if (!entry) return
+  entry.hosts.add(hostOf(url))
+  entry.failed = failed
+}
+
+/**
+ * Whether this run already had the user at this page. Without `pageId` any
+ * page of the site counts.
+ */
+export function wasUserAsked(
+  session: object,
+  callerId: string | undefined,
+  url: string | undefined,
+  pageId?: number,
+): boolean {
+  const host = hostOf(url)
+  return (askedBy(session).get(callerId ?? '') ?? []).some((page) => {
+    if (!page.hosts.has(host)) return false
+    if (page.pageId === pageId) return true
+    return host !== '' && (pageId === undefined || page.failed)
+  })
+}
+
+/** The run is over: the next one may ask again. */
+export function forgetUserAsked(session: object, callerId: string): void {
+  askedBy(session).delete(callerId)
+}
+
 interface HandoffLookupSession {
   pages?: {
     getInfo?: (

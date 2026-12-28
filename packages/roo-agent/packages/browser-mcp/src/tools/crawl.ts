@@ -11,6 +11,7 @@ import {
 import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../tool-output-dir'
 import { type CallBudget, startCallBudget } from './call-budget'
 import { probeChallenge } from './challenge'
+import { wasUserAsked } from './challenge-handoff'
 import {
   clickLoadMoreInPage,
   type DetailPair,
@@ -861,10 +862,13 @@ class CrawlRunner {
     // wall; a full-page interstitial or a page with no items is.
     const readableWithWidget =
       itemCount > 0 && challenge?.evidence === 'visible widget on the page'
+    const wasAsked = [status.url, status.requestedUrl].some(
+      (url) => url && wasUserAsked(this.ctx.session, this.ctx.caller?.id, url),
+    )
     if (challenge && !readableWithWidget) {
       throw new StopCrawl({
         reason: 'captcha',
-        detail: `human verification (${challenge.provider}; ${challenge.evidence}). Do not try to solve it: ask the user to open the page and complete it, then resume.`,
+        detail: `human verification (${challenge.provider}; ${challenge.evidence}). Do not try to solve it: ${wasAsked ? ASKED_BEFORE : 'ask the user to open the page and complete it, then resume.'}`,
         url: status.url,
       })
     }
@@ -879,7 +883,7 @@ class CrawlRunner {
     if (login) {
       throw new StopCrawl({
         reason: 'login',
-        detail: `${login}. Ask the user to sign in (in a normal tab), then resume.`,
+        detail: `${login}. ${wasAsked ? `T${ASKED_BEFORE.slice(1)}` : 'Ask the user to sign in (in a normal tab), then resume.'}`,
         url: status.url,
       })
     }
@@ -1750,6 +1754,9 @@ const STOP_TEXT: Record<StopInfo['reason'], string> = {
   budget:
     "Paused before this client's per-call time limit; nothing was lost. Call crawl again with resume=true (same arguments, or statePath) to continue.",
 }
+
+const ASKED_BEFORE =
+  'the user was already asked about this site in this run, so do not ask again. Use what was collected, another source, or report it.'
 
 const BUDGET_STOP: StopInfo = {
   reason: 'budget',

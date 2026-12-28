@@ -30,6 +30,8 @@ import {
   challengeHandoffOf,
   describeSolverState,
   markChallengeHandoffAnswered,
+  noteAskedOutcome,
+  noteUserAsked,
   settleChallengeHandoff,
 } from '@roo/browser-mcp/tools/challenge-handoff'
 import {
@@ -51,6 +53,7 @@ import {
   ASK_USER_KINDS,
   AskUserAbortedError,
   type AskUserBroker,
+  type AskUserKind,
   type AskUserPage,
   type AskUserRequest,
   type AskUserResponse,
@@ -213,6 +216,80 @@ async function resolveCloseTabs(
   return { tabs }
 }
 
+/** A page in the user's hands, from the takeover question until its answer. */
+interface HandedPage {
+  /** Calls `onClosed` when the user closes the tab instead of answering. */
+  watch(page: AskUserPage, everyMs: number, onClosed: () => void): void
+  answered(response: AskUserResponse): void
+  /** Ends this question's own lock, never a later one. */
+  release(): void
+}
+
+/**
+ * Brings the tab to the front and records that the user is working in it (a
+ * login, a check), so the agent cannot act on, navigate or close it meanwhile.
+ */
+async function handOverPage(
+  ctx: ToolContext,
+  pageId: number,
+): Promise<HandedPage> {
+  // Best effort: a tab that cannot be raised is still the tab the card
+  // points at.
+  await ctx.session.pages.activate(pageId).catch(() => undefined)
+  const startUrl = ctx.session.pages.getInfo(pageId)?.url
+  const challenge = await probePageChallenge(ctx, pageId)
+  const handoff = beginChallengeHandoff(
+    ctx.session,
+    pageId,
+    challenge ?? { provider: 'takeover' },
+  )
+  const isCurrent = () => challengeHandoffOf(ctx.session, pageId) === handoff
+  let stopWatching: (() => void) | undefined
+  const release = () => {
+    stopWatching?.()
+    if (isCurrent()) abandonChallengeHandoff(ctx.session, pageId)
+  }
+  return {
+    watch: ({ tabId }, everyMs, onClosed) => {
+      if (tabId === undefined) return
+      stopWatching = watchTabClosed(ctx.session, tabId, everyMs, onClosed)
+    },
+    release,
+    answered: (response) => {
+      stopWatching?.()
+      if (response.kind === 'takeover' && !('closed' in response)) {
+        noteUserAsked(
+          ctx.session,
+          ctx.caller?.id,
+          pageId,
+          [startUrl, ctx.session.pages.getInfo(pageId)?.url],
+          'declined' in response,
+        )
+      }
+      if (response.kind === 'takeover' && !('done' in response)) release()
+      else if (isCurrent()) markChallengeHandoffAnswered(ctx.session, pageId)
+    },
+  }
+}
+
+/** The page a question is about, already in the user's hands for a takeover. */
+async function preparePage(
+  ctx: ToolContext,
+  kind: AskUserKind,
+  requested: number | undefined,
+  browserContext: BrowserContext | undefined,
+): Promise<{ page?: AskUserPage; handed?: HandedPage } | { refusal: string }> {
+  if (kind !== 'takeover' && requested === undefined) return {}
+  const resolved = await resolveOwnTakeoverPage(ctx, requested, browserContext)
+  if ('refusal' in resolved) return resolved
+  const { pageId } = resolved
+  if (pageId === undefined) return {}
+  const handed =
+    kind === 'takeover' ? await handOverPage(ctx, pageId) : undefined
+  const page = await describePage(ctx.session, pageId).catch(() => ({ pageId }))
+  return { page, handed }
+}
+
 /** How often a waiting takeover looks whether its tab is still there. */
 const TAB_CHECK_MS = 2_000
 
@@ -321,59 +398,23 @@ export function createAskUserToolFactory(
         const close = await resolveCloseTabs(ctx, args.kind, args.close_pages)
         if ('refusal' in close) return errorResult(close.refusal)
         const closeTabs = close.tabs
-        let pageId: number | undefined
-        let page: AskUserPage | undefined
-        // Set when this question made the user the solver of a check.
-        let handedPage: number | undefined
-        let handoff: ReturnType<typeof beginChallengeHandoff> | undefined
-        let releaseHandoff: (() => void) | undefined
-        if (args.kind === 'takeover' || args.page !== undefined) {
-          const resolved = await resolveOwnTakeoverPage(
-            ctx,
-            args.page,
-            scope.getBrowserContext(),
-          )
-          if ('refusal' in resolved) return errorResult(resolved.refusal)
-          pageId = resolved.pageId
-          if (pageId !== undefined) {
-            if (args.kind === 'takeover') {
-              // Best effort: a tab that cannot be raised is still the tab
-              // the card points at.
-              await ctx.session.pages.activate(pageId).catch(() => undefined)
-              // The user is working in the tab (a login, a check): record it
-              // so the agent cannot act on, navigate or close it meanwhile.
-              const challenge = await probePageChallenge(ctx, pageId)
-              handedPage = pageId
-              handoff = beginChallengeHandoff(
-                ctx.session,
-                handedPage,
-                challenge ?? { provider: 'takeover' },
-              )
-              // Only this question's own lock, never a later one.
-              releaseHandoff = () => {
-                if (
-                  handedPage !== undefined &&
-                  handoff &&
-                  challengeHandoffOf(ctx.session, handedPage) === handoff
-                )
-                  abandonChallengeHandoff(ctx.session, handedPage)
-              }
-            }
-            page = await describePage(ctx.session, pageId).catch(() => ({
-              pageId: pageId as number,
-            }))
-          }
-        }
+        const target = await preparePage(
+          ctx,
+          args.kind,
+          args.page,
+          scope.getBrowserContext(),
+        )
+        if ('refusal' in target) return errorResult(target.refusal)
+        const { page, handed } = target
 
         if (ctx.signal?.aborted) {
-          releaseHandoff?.()
+          handed?.release()
           throw new AskUserAbortedError()
         }
         // The run can end while no call waits on the question (a client
         // with a call budget is between ask_user_wait calls), so the lock is
         // released by the broker when the question is withdrawn. An answer
         // ends it too, even before the next wait collects it.
-        let stopWatchingTab: (() => void) | undefined
         const request = broker.register(
           {
             conversationId: scope.conversationId,
@@ -385,33 +426,13 @@ export function createAskUserToolFactory(
           },
           Date.now(),
           {
-            onWithdrawn: () => {
-              stopWatchingTab?.()
-              releaseHandoff?.()
-            },
-            onAnswered: (response) => {
-              stopWatchingTab?.()
-              if (
-                handedPage === undefined ||
-                !handoff ||
-                challengeHandoffOf(ctx.session, handedPage) !== handoff
-              ) {
-                return
-              }
-              if (response.kind === 'takeover' && !('done' in response)) {
-                abandonChallengeHandoff(ctx.session, handedPage)
-              } else {
-                markChallengeHandoffAnswered(ctx.session, handedPage)
-              }
-            },
+            onWithdrawn: () => handed?.release(),
+            onAnswered: (response) => handed?.answered(response),
           },
         )
-        if (args.kind === 'takeover' && page?.tabId !== undefined) {
-          stopWatchingTab = watchTabClosed(
-            ctx.session,
-            page.tabId,
-            options.tabCheckMs ?? TAB_CHECK_MS,
-            () => broker.tabClosed(request.id),
+        if (page) {
+          handed?.watch(page, options.tabCheckMs ?? TAB_CHECK_MS, () =>
+            broker.tabClosed(request.id),
           )
         }
         return await awaitAnswer(
@@ -540,10 +561,15 @@ async function awaitAnswer(
     }
     const handoff = challengeHandoffOf(ctx.session, pageId)
     if (handoff) {
-      const settled = settleChallengeHandoff(
+      const challenge = await probePageChallenge(ctx, pageId)
+      const settled = settleChallengeHandoff(ctx.session, pageId, challenge)
+      // A login may have ended on another site than it began on.
+      noteAskedOutcome(
         ctx.session,
+        ctx.caller?.id,
         pageId,
-        await probePageChallenge(ctx, pageId),
+        ctx.session.pages.getInfo(pageId)?.url,
+        challenge !== null,
       )
       const solver = describeSolverState(settled)
       if (solver) text += `\n${solver}`
