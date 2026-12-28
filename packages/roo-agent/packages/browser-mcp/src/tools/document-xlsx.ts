@@ -38,7 +38,7 @@ const sheetInput = z
       .array(z.array(z.union([cellInput, formulaInput])))
       .max(MAX_ROWS)
       .describe(
-        'Data rows. Numbers and booleans stay typed; strings are plain text, except dates in YYYY-MM-DD form, which become Excel dates. Send long IDs as text: whole numbers beyond 9007199254740991 are refused. Write a formula as {"formula": "SUM(B2:B9)"}, never with text copied from a page. Formulas like TODAY() or DATE() are formatted as dates.',
+        'Data rows. Numbers and booleans stay typed; strings are plain text, except dates in YYYY-MM-DD form, which become Excel dates. Send long IDs as text: whole numbers beyond 9007199254740991 are refused. Write a formula as {"formula": "SUM(B2:B9)"}, never with text copied from a page. Formulas like TODAY(), DATE() or A2+30 with a date in A2 are formatted as dates.',
       ),
     widths: z
       .array(z.number().positive().max(255))

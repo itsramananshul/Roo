@@ -792,6 +792,73 @@ describe('document_xlsx and document_csv', () => {
     ).toEqual(formats)
   })
 
+  it('shows a formula over cells that hold dates as a date', async () => {
+    const DATE = 'yyyy-mm-dd'
+    const formats: Array<[string, string | undefined]> = [
+      ['A2+30', DATE],
+      ['=$A$2+B2', DATE],
+      ['A2-7', DATE],
+      ['A2-B2', DATE],
+      ['A2', DATE],
+      ['MAX(A2:A3)', DATE],
+      ['MIN(A2,A3)', DATE],
+      ['MAX(A1:A4)', DATE],
+      ['IF(A3="","",A3+14)', DATE],
+      ['IF(A2>A3,A2,A3)', DATE],
+      ['D2+1', DATE],
+      ['C2+1', 'yyyy-mm-dd hh:mm'],
+      // A number of days, a plain number, or not certain.
+      ['A3-A2', undefined],
+      ['A2+A3', undefined],
+      ['A2*2', undefined],
+      ['B2+30', undefined],
+      ['A9+30', undefined],
+      ['MAX(A2:B3)', undefined],
+      ['MAX(B2:B3)', undefined],
+      ['IF(A2>A3,A2,0)', undefined],
+      ['YEAR(A2)', undefined],
+      ['E22+1', undefined],
+      ['Other!A2+1', undefined],
+    ]
+    const header = ['Invoice', 'Days', 'Now', 'Due', 'Result']
+    const first = ['2026-03-01', 14, { formula: 'NOW()' }, { formula: 'A2+B2' }]
+    const second = ['2026-04-01', 30, null, null]
+    const third = ['open', null, null, null]
+    const result = await executeTool(
+      document_xlsx,
+      {
+        filename: 'date-cells',
+        sheets: [
+          {
+            name: 'A',
+            header,
+            rows: formats.map(([formula], index) => [
+              ...([first, second, third][index] ?? [null, null, null, null]),
+              { formula },
+            ]),
+          },
+          {
+            name: 'Chain',
+            rows: [[{ formula: 'A2+1' }], [{ formula: 'A1+1' }]],
+          },
+        ],
+      },
+      { session },
+    )
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(readFileSync(pathOf(result))))
+    const sheet = workbook.getWorksheet('A')
+    expect(
+      formats.map(([formula], index) => [
+        formula,
+        sheet?.getCell(`E${index + 2}`).numFmt,
+      ]),
+    ).toEqual(formats)
+    // Wide enough for the date, or Excel shows ####.
+    expect(sheet?.getColumn(4).width).toBeGreaterThanOrEqual(12)
+    expect(workbook.getWorksheet('Chain')?.getCell('A1').numFmt).toBeUndefined()
+  })
+
   it('wraps cells whose text has more than one line', async () => {
     const result = await executeTool(
       document_xlsx,

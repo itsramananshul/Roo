@@ -115,9 +115,9 @@ export function sanitizeSheetNames(names: string[]): string[] {
 }
 
 /** Text about as wide as the cell; Excel shows #### for a date that is wider. */
-function shownText(value: CellValue | undefined): string {
+function shownText(value: CellValue | undefined, dates: DateCells): string {
   if (typeof value === 'object' && value !== null) {
-    return dateFormulaFormat(value.formula.replace(/^=/, '')) ?? cellText(value)
+    return dateFormulaFormat(value.formula, dates) ?? cellText(value)
   }
   return cellText(value)
 }
@@ -126,6 +126,7 @@ function shownText(value: CellValue | undefined): string {
 export function autoColumnWidths(
   header: string[] | undefined,
   rows: CellValue[][],
+  dates = new DateCells(header, rows),
 ): number[] {
   const columns = Math.max(
     header?.length ?? 0,
@@ -137,7 +138,7 @@ export function autoColumnWidths(
     let longest = cellText(header?.[column]).length
     for (const row of rows.slice(0, AUTO_WIDTH_SAMPLE_ROWS)) {
       const longestLine = Math.max(
-        ...shownText(row[column])
+        ...shownText(row[column], dates)
           .split('\n')
           .map((line) => line.length),
       )
@@ -533,27 +534,113 @@ function splitFormula(
   return { parts: parts.map((part) => part.trim()), found }
 }
 
+/** A cell or range of the same sheet: A2, $A$2, A2:A9. */
+const REFERENCE = /^\$?([a-z]{1,3})\$?(\d+)(?::\$?([a-z]{1,3})\$?(\d+))?$/i
+/** Work spent on finding out what the formulas of a sheet refer to. */
+const MAX_LOOKED_UP_CELLS = 1_000_000
+const MAX_LOOKUP_DEPTH = 100
+
+function columnIndex(letters: string): number {
+  let index = 0
+  for (const letter of letters.toUpperCase()) {
+    index = index * 26 + letter.charCodeAt(0) - 64
+  }
+  return index - 1
+}
+
+/** Tells which cells of a sheet hold dates, for the formulas that use them. */
+class DateCells {
+  private readonly known = new Map<string, string | undefined>()
+  private readonly firstRow: number
+  private depth = 0
+  private lookedUp = 0
+
+  constructor(
+    header: string[] | undefined,
+    private readonly rows: CellValue[][],
+  ) {
+    this.firstRow = header?.length ? 2 : 1
+  }
+
+  /** The date format of a cell, or of a range that holds dates and no numbers. */
+  formatOf(reference: string): string | undefined {
+    const key = reference.replaceAll('$', '').toUpperCase()
+    if (this.known.has(key)) return this.known.get(key)
+    if (this.depth >= MAX_LOOKUP_DEPTH) return undefined
+    // Formulas that refer to each other in a circle hold no date.
+    this.known.set(key, undefined)
+    this.depth += 1
+    const format = this.read(key)
+    this.depth -= 1
+    this.known.set(key, format)
+    return format
+  }
+
+  isNumber(reference: string): boolean {
+    const cells = this.cellsOf(reference)
+    return cells?.length === 1 && typeof cells[0] === 'number'
+  }
+
+  private read(reference: string): string | undefined {
+    let format: string | undefined
+    for (const cell of this.cellsOf(reference) ?? []) {
+      if (typeof cell === 'string') {
+        // MAX and MIN pass over text.
+        if (isoDateSerial(cell) !== undefined) format ??= ISO_DATE
+      } else if (cell !== null && cell !== undefined) {
+        const found =
+          typeof cell === 'object'
+            ? dateFormulaFormat(cell.formula, this)
+            : undefined
+        if (!found) return undefined
+        format ??= found
+      }
+    }
+    return format
+  }
+
+  private cellsOf(reference: string): Array<CellValue | undefined> | undefined {
+    const match = REFERENCE.exec(reference)
+    if (!match) return undefined
+    const left = columnIndex(match[1] ?? '')
+    const right = match[3] ? columnIndex(match[3]) : left
+    const top = Number(match[2]) - this.firstRow
+    const bottom = match[4] ? Number(match[4]) - this.firstRow : top
+    const rows = this.rows.slice(Math.max(0, top), Math.max(0, bottom + 1))
+    this.lookedUp += rows.length * Math.max(1, right - left + 1)
+    if (this.lookedUp > MAX_LOOKED_UP_CELLS) return undefined
+    return rows.flatMap((row) => row.slice(left, right + 1))
+  }
+}
+
 /**
  * How to show a formula whose result is surely a date. A date function inside
  * is not enough: YEAR(TODAY()) is a year and TODAY()-B2 a number of days.
  */
-function dateFormulaFormat(formula: string): string | undefined {
+function dateFormulaFormat(
+  written: string,
+  dates: DateCells,
+): string | undefined {
+  const formula = written.trim().replace(/^=/, '')
   if (splitFormula(formula, '*/^&=<>%').found.length > 0) return undefined
   const { parts, found } = splitFormula(formula, '+-')
   if (parts.length > 1) {
-    const formats = parts.map(dateFormulaFormat)
-    const dates = formats.filter(Boolean)
+    const formats = parts.map((part) => dateFormulaFormat(part, dates))
+    const known = formats.filter(Boolean)
     const isDate = parts.every((part, index) => {
-      if (index > 0 && found[index - 1] === '-') return /^[\d.]+$/.test(part)
+      if (index > 0 && found[index - 1] === '-') {
+        return /^[\d.]+$/.test(part) || dates.isNumber(part)
+      }
       return part !== ''
     })
-    return dates.length === 1 && isDate ? dates[0] : undefined
+    return known.length === 1 && isDate ? known[0] : undefined
   }
-  const call = /^([a-z][a-z.]*)?\((.*)\)$/is.exec(formula.trim())
+  if (REFERENCE.test(formula)) return dates.formatOf(formula)
+  const call = /^([a-z][a-z.]*)?\((.*)\)$/is.exec(formula)
   if (!call) return undefined
   const name = call[1]?.toLowerCase()
   const inside = call[2] ?? ''
-  if (name === undefined) return dateFormulaFormat(inside)
+  if (name === undefined) return dateFormulaFormat(inside, dates)
   if (name === 'now') return ISO_DATE_TIME
   if (DATE_FUNCTIONS.has(name)) return ISO_DATE
   const values = splitFormula(inside, ',').parts
@@ -561,7 +648,7 @@ function dateFormulaFormat(formula: string): string | undefined {
   else if (!['iferror', 'min', 'max'].includes(name)) return undefined
   const formats = values
     .filter((value) => !/^"[^"]*"$/.test(value))
-    .map(dateFormulaFormat)
+    .map((value) => dateFormulaFormat(value, dates))
   return formats.every(Boolean) ? formats[0] : undefined
 }
 
@@ -731,6 +818,7 @@ export function leftAsTextNote(names: string[]): string {
 function toExcelCell(
   value: CellValue,
   rewriteFormula: (formula: string) => string,
+  dates: DateCells,
   pageColumn?: PageColumn,
 ): { value: ExcelJS.CellValue; numFmt?: string } {
   if (typeof value === 'string') {
@@ -744,7 +832,7 @@ function toExcelCell(
   }
   if (value === null || typeof value !== 'object') return { value }
   const formula = rewriteFormula(value.formula.replace(/^=/, ''))
-  const numFmt = dateFormulaFormat(formula)
+  const numFmt = dateFormulaFormat(value.formula, dates)
   return {
     value: {
       formula: prefixFutureFunctions(formula),
@@ -768,7 +856,8 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
     const worksheet = workbook.addWorksheet(names[index], {
       views: freeze ? [{ state: 'frozen', ySplit: 1 }] : undefined,
     })
-    const auto = autoColumnWidths(sheet.header, sheet.rows)
+    const dates = new DateCells(sheet.header, sheet.rows)
+    const auto = autoColumnWidths(sheet.header, sheet.rows, dates)
     auto.forEach((width, column) => {
       worksheet.getColumn(column + 1).width = sheet.widths?.[column] ?? width
     })
@@ -794,6 +883,7 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
         toExcelCell(
           value,
           rewrite,
+          dates,
           headings?.has(row)
             ? { kind: 'text', looksLikeAmounts: false }
             : pageColumns?.[column],
