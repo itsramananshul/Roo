@@ -96,6 +96,8 @@ export interface ScanFoundItem {
   alreadyConfigured: boolean
   /** The saved agent that already covers this CLI. */
   configuredAgentId?: string
+  /** The user deleted an agent for this CLI; a scan leaves it out. */
+  removedByUser?: boolean
   /** The custom command a new agent would run (custom CLIs only). */
   acpCommand?: string
   /** Set when the CLI was found but cannot be added. */
@@ -537,12 +539,15 @@ function createInputFor(cli: DetectedCli): CreateAcpAgentInput | null {
  */
 export async function scanAndAddAgents(options: {
   store: Pick<AcpAgentStore, 'list' | 'create'>
+  /** Agents the user deleted; a scan does not add them again. */
+  removedAgents?: readonly AcpAgentDefinition[]
   detect?: () => Promise<DetectedCli[]>
   catalog?: readonly KnownAcpCli[]
 }): Promise<ScanResult> {
   const catalog = options.catalog ?? KNOWN_ACP_CLIS
   const detected = await (options.detect ?? (() => detectInstalledClis()))()
   const agents = await options.store.list()
+  const removedAgents = options.removedAgents ?? []
   const found: ScanFoundItem[] = []
   const added: ScanAddedItem[] = []
   const failed: ScanFailedItem[] = []
@@ -550,6 +555,10 @@ export async function scanAndAddAgents(options: {
   for (const cli of detected) {
     const entry = catalog.find((known) => known.kind === cli.kind)
     const configured = entry ? findConfiguredAgent(entry, agents) : undefined
+    const removed =
+      !configured && entry
+        ? findConfiguredAgent(entry, removedAgents)
+        : undefined
     found.push({
       kind: cli.kind,
       name: cli.name,
@@ -557,6 +566,7 @@ export async function scanAndAddAgents(options: {
       version: cli.version,
       alreadyConfigured: Boolean(configured),
       ...(configured ? { configuredAgentId: configured.id } : {}),
+      ...(removed ? { removedByUser: true } : {}),
       ...(cli.launch?.agentType === 'custom'
         ? { acpCommand: cli.launch.command }
         : {}),
@@ -564,7 +574,7 @@ export async function scanAndAddAgents(options: {
         ? { unavailableReason: cli.unavailableReason }
         : {}),
     })
-    if (configured) continue
+    if (configured || removed) continue
     const input = createInputFor(cli)
     if (!input) continue
     try {

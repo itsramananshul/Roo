@@ -25,6 +25,10 @@ import {
   type AcpAgentStore,
   DbAcpAgentStore,
 } from '../../lib/agents/storage/acp-agent-store'
+import {
+  FileRemovedAcpAgentsStore,
+  type RemovedAcpAgentsStore,
+} from '../../lib/agents/storage/removed-acp-agents'
 import { logger } from '../../lib/logger'
 import type {
   ServerAcpxProbeInput,
@@ -142,9 +146,12 @@ export function createAgentRoutes(
     resourcesDir?: string | null
     /** Injected in tests; defaults to scanning the login-shell PATH. */
     detectClis?: () => Promise<DetectedCli[]>
+    /** Agents the user deleted, so a scan does not add them again. */
+    removedAgents?: RemovedAcpAgentsStore
   } = {},
 ) {
   const store = options.store ?? new DbAcpAgentStore()
+  const removedAgents = options.removedAgents ?? new FileRemovedAcpAgentsStore()
   const probe: AcpProbeFn = options.probe ?? probeAcpAgent
   const modelsCache = new Map<string, ModelsCacheEntry>()
   // Concurrent scans share one run, so two clicks cannot both create an agent
@@ -167,12 +174,18 @@ export function createAgentRoutes(
       // Finds ACP-capable CLIs on the login-shell PATH and adds the ones no
       // saved agent covers yet. Existing agents are never edited or removed.
       .post('/scan', async (c) => {
-        scanInFlight ??= scanAndAddAgents({
-          store,
-          ...(options.detectClis ? { detect: options.detectClis } : {}),
-        }).finally(() => {
-          scanInFlight = null
-        })
+        scanInFlight ??= removedAgents
+          .list()
+          .then((removed) =>
+            scanAndAddAgents({
+              store,
+              removedAgents: removed,
+              ...(options.detectClis ? { detect: options.detectClis } : {}),
+            }),
+          )
+          .finally(() => {
+            scanInFlight = null
+          })
         try {
           return c.json(await scanInFlight)
         } catch (err) {
@@ -307,8 +320,17 @@ export function createAgentRoutes(
         zValidator('param', AgentIdParamsSchema),
         async (c) => {
           const { agentId } = c.req.valid('param')
+          const existing = await store.get(agentId)
           const deleted = await store.delete(agentId)
           if (!deleted) return c.json({ error: 'Unknown agent' }, 404)
+          if (existing) {
+            await removedAgents.add(existing).catch((error) => {
+              logger.warn('Failed to remember a deleted ACP agent', {
+                agentId,
+                ...agentErrorLog(error),
+              })
+            })
+          }
           dropModelCache(agentId)
           await options.onDelete?.(agentId).catch((error) => {
             logger.warn('Failed to close deleted ACP agent sessions', {
