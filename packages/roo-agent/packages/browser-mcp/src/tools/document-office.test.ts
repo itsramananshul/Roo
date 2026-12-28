@@ -401,6 +401,36 @@ describe('markdown blocks', () => {
     expect(text).toContain('not added')
   })
 
+  it('reads pictures in links, local pictures and links without a label', async () => {
+    expect(
+      parseInline('[![Build](https://a.com/b.svg)](https://a.com)'),
+    ).toEqual([{ text: 'Build', link: 'https://a.com' }])
+    // Nobody who gets the document can open these.
+    expect(parseInline('![Chart](./out/chart.png)')).toEqual([
+      { text: 'Chart' },
+    ])
+    expect(parseInline('![Chart](data:image/png;base64,AAAA)')).toEqual([
+      { text: 'Chart' },
+    ])
+    expect(parseInline('a ![](https://a.com/c.png) b')).toEqual([
+      { text: 'a  b' },
+    ])
+    expect(parseInline('[](https://a.com)')).toEqual([
+      { text: '[](https://a.com)' },
+    ])
+    const result = await executeTool(
+      document_docx,
+      {
+        blocks: [
+          { type: 'paragraph', text: 'See ![Chart](https://a.com/c.png)' },
+          { type: 'code', text: '![Chart](https://a.com/c.png)' },
+        ],
+      },
+      { session },
+    )
+    expect(result.structuredContent).toMatchObject({ picturesOmitted: 1 })
+  })
+
   it('splits inline bold, italic, code and links', () => {
     expect(parseInline('a **b** *c* `d` [e](https://x.test)')).toEqual([
       { text: 'a ' },
@@ -1039,6 +1069,32 @@ describe('document_pptx', () => {
       (await wrappedZip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
     expect(wrappedSlide).toContain('sz="1200"')
     expect(wrappedSlide).not.toContain('sz="1800"')
+  })
+
+  it('gives wide characters the room they take', async () => {
+    const sizeOf = async (bullet: string) => {
+      const result = await executeTool(
+        document_pptx,
+        {
+          title: 'Wide',
+          slides: [
+            {
+              title: 'Points',
+              bullets: Array.from({ length: 6 }, () => bullet),
+            },
+          ],
+        },
+        { session },
+      )
+      const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+      const slide = await zip.file('ppt/slides/slide2.xml')?.async('string')
+      const run = (slide ?? '')
+        .split('<a:r>')
+        .find((part) => part.includes(bullet))
+      return Number(/sz="(\d+)"/.exec(run ?? '')?.[1])
+    }
+    expect(await sizeOf('a'.repeat(60))).toBe(1800)
+    expect(await sizeOf('\u4e00'.repeat(60))).toBeLessThan(1800)
   })
 
   it('shrinks a long slide heading so the accent line does not cross it', async () => {

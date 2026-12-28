@@ -53,6 +53,15 @@ const TITLE_BOX_WIDTH_IN = 8.8
 const TITLE_BOX_HEIGHT_IN = 0.88
 const LINE_SPACING = 1.2
 
+/** Characters that are about as wide as they are high. */
+const WIDE_CHARACTER =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uff60]/gu
+
+/** Length in average Latin characters; a wide character counts as two. */
+function shownLength(word: string): number {
+  return word.length + (word.match(WIDE_CHARACTER)?.length ?? 0)
+}
+
 /**
  * Estimated wrapped lines of text in a box. Proportional fonts vary, so a
  * plain character width keeps this a safe approximation.
@@ -71,7 +80,7 @@ function wrappedLineCount(
     let count = 1
     let used = 0
     for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      const wordWidth = word.length * charWidth
+      const wordWidth = shownLength(word) * charWidth
       if (used === 0 || used + charWidth + wordWidth <= width) {
         used = used === 0 ? wordWidth : used + charWidth + wordWidth
       } else {
