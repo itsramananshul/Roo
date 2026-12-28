@@ -165,7 +165,7 @@ type PageReading =
   | { url: string; unloaded: true }
   | { url: string; status: number }
   | { url: string; missing: true }
-  | { url: string; text: string }
+  | { url: string; text: string; signedOut?: boolean }
 
 async function readInBrowser(
   browserSession: BrowserSession,
@@ -241,6 +241,9 @@ async function readInBrowser(
     }
     if (!reading) throw new Error('Could not read the page')
     if ('status' in reading) throw httpStatusError(reading.status)
+    if ('text' in reading && reading.signedOut) {
+      throw new Error('You need to sign in again to see this page.')
+    }
     if ('text' in reading) {
       if (!reading.text.trim()) {
         const pdf = await readPdfText(session, url, signal).catch(
@@ -323,6 +326,45 @@ async function readOnce(
     if (status >= 400) return { url, status };
     const selector = ${JSON.stringify(selector ?? null)};
     const canQuery = (scope) => Boolean(scope && typeof scope.querySelectorAll === 'function');
+    const all = (sel) => { try { return canQuery(document) ? Array.from(document.querySelectorAll(sel)) : []; } catch { return []; } };
+    const visibleControl = (el) => {
+      try {
+        const rects = typeof el.getClientRects === 'function' ? el.getClientRects() : [];
+        if (!rects || !rects.length) return false;
+        const style = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        return !style || (style.visibility !== 'hidden' && style.display !== 'none');
+      } catch { return false; }
+    };
+    const setsNewPassword = (el) => {
+      let form = null;
+      try { form = typeof el.closest === 'function' ? el.closest('form') : null; } catch {}
+      if (form && canQuery(form)) {
+        try {
+          const visiblePasswords = Array.from(form.querySelectorAll('input[type="password"]')).filter(visibleControl);
+          if (visiblePasswords.length > 1) return true;
+        } catch {}
+      }
+      let label = null;
+      try { label = typeof el.closest === 'function' ? el.closest('label') : null; } catch {}
+      if (!label && el.id) {
+        try { label = all('label').find((item) => item.getAttribute('for') === el.id) || null; } catch {}
+      }
+      const names = ['autocomplete', 'placeholder', 'aria-label', 'name', 'id'].map((name) =>
+        typeof el.getAttribute === 'function' ? el.getAttribute(name) || '' : '',
+      );
+      return /new|change|confirm|repeat/i.test([...names, label ? label.textContent : ''].join(' '));
+    };
+    const wholeText = (() => {
+      try {
+        const body = document.body;
+        return body ? (body.innerText ?? body.textContent ?? '') : (document.documentElement ? document.documentElement.textContent ?? '' : '');
+      } catch { return ''; }
+    })();
+    const passwordForm = all('input[type="password"]').filter(visibleControl).some((el) => !setsNewPassword(el));
+    const signInUrl = /^https?:\\/\\/[^/?#]+\\/(login|signin|sign-in|log-in)(\\/|\\?|#|$)/i.test(url)
+      || /^https?:\\/\\/[^/?#]+\\/(authwall|i\\/flow\\/login|accounts\\/login|uas\\/login|checkpoint\\/lg)(\\/|\\?|#|$)/i.test(url)
+      || /^https?:\\/\\/(accounts\\.google\\.com|login\\.microsoftonline\\.com|login\\.live\\.com|appleid\\.apple\\.com)(\\/|$)/i.test(url);
+    const signedOut = passwordForm || (signInUrl && wholeText.length <= 2500);
     const shadowText = (root) => {
       const parts = [];
       for (const node of root.childNodes ? Array.from(root.childNodes) : []) {
@@ -377,7 +419,7 @@ async function readOnce(
         }
         return [own, ...extra].filter(Boolean).join('\\n\\n');
       }).join('\\n\\n');
-      return { url, text: text.slice(0, ${MAX_CONTENT_CHARS * 2}) };
+      return { url, text: text.slice(0, ${MAX_CONTENT_CHARS * 2}), ...(signedOut && { signedOut: true }) };
     }
     // The whole page is its own text only: frames often hold ads, and their
     // text would also differ from what earlier versions stored for the watch.
@@ -389,7 +431,7 @@ async function readOnce(
         if (el.shadowRoot) extra.push(shadowText(el.shadowRoot));
       }
     }
-    return { url, text: [base, ...extra].filter(Boolean).join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
+    return { url, text: [base, ...extra].filter(Boolean).join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}), ...(signedOut && { signedOut: true }) };
   })()`
   const result = await session.Runtime.evaluate({
     expression,
