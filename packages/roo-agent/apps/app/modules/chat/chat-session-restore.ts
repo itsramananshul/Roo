@@ -89,9 +89,10 @@ export async function restoreServerConversation({
 }
 
 /**
- * ACP history resumes on its exact agent, or on an agent of the same kind when
- * that one was deleted and another was added. Native chats resume on their
- * pinned provider.
+ * ACP history resumes on its exact agent, or on another Claude Code or Codex
+ * agent when that one was deleted. `custom` is any other program, not a kind
+ * of its own, so nothing takes over there. Native chats resume on their pinned
+ * provider.
  */
 export function resolveRestoredChatTarget(
   conversation: RestoredServerConversation,
@@ -106,10 +107,12 @@ export function resolveRestoredChatTarget(
         target.agentType === conversation.targetType,
     )
     if (exact) return exact
-    return targets.find(
-      (target) =>
-        target.kind === 'acp' && target.agentType === conversation.targetType,
-    )
+    if (conversation.targetType === 'custom') return undefined
+    const isSameKind = (target: SidepanelChatTarget) =>
+      target.kind === 'acp' && target.agentType === conversation.targetType
+    return selected && isSameKind(selected)
+      ? selected
+      : targets.find(isSameKind)
   }
   const pinned = conversation.providerId
     ? targets.find(
