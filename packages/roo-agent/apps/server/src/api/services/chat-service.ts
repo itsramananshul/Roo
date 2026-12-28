@@ -107,6 +107,7 @@ import {
   AcpAgentSessionBusyError,
   type AcpAgentStreamInput,
 } from '../../lib/agents/acp/acp-agent-runtime'
+import type { AcpBackgroundReply } from '../../lib/agents/acp/background-replies'
 import { agentErrorLog, anyErrorLog } from '../../lib/agents/acp/start-failure'
 import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
 import type { AcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
@@ -245,7 +246,11 @@ type ChatConversationStore = Pick<
 type AcpRuntimePort = Pick<
   AcpAgentRuntime,
   'stream' | 'close' | 'warm' | 'endAfterStop' | 'discard'
->
+> & {
+  subscribeBackgroundReplies?: (
+    listener: (reply: AcpBackgroundReply) => void,
+  ) => () => void
+}
 
 export interface ChatServiceDeps {
   sessionStore: SessionStore
@@ -328,7 +333,22 @@ export interface RunRecoveryResult {
 export class ChatService {
   private acpAgentStore: Pick<AcpAgentStore, 'get'> | undefined
   private acpRuntime: AcpRuntimePort | undefined
+  private backgroundRepliesAttached = false
   private readonly acpMessages = new Map<string, UIMessage[]>()
+  private readonly acpBackgroundContexts = new Map<
+    string,
+    {
+      persist: boolean
+      savedAs: {
+        id: string
+        targetType: 'claude' | 'codex' | 'custom'
+        origin?: 'sidepanel' | 'newtab'
+        agentId: string
+        modelId?: string
+      }
+    }
+  >()
+  private readonly acpBackgroundMessageIds = new Map<string, string>()
   /** Every agent started in a conversation; each keeps its own process. */
   private readonly acpConversationAgents = new Map<string, Set<string>>()
   private readonly acpToolLeases = new Map<
@@ -1122,6 +1142,94 @@ export class ChatService {
       throw error
     }
     return await finished.promise
+  }
+
+  /**
+   * Shows an ACP agent's answer that arrived after its turn ended, such as a
+   * background task finishing, as a new assistant message in the chat.
+   */
+  private async deliverBackgroundReply(
+    reply: AcpBackgroundReply,
+  ): Promise<void> {
+    const historyKey = `${reply.agentId}:${reply.conversationId}`
+    const history = this.acpMessages.get(historyKey)
+    if (!history) return
+    const active = this.conversationRuns.activeRun(reply.conversationId)
+    if (active) {
+      active.tellUser(reply.text)
+      return
+    }
+    const context = this.acpBackgroundContexts.get(historyKey)
+    const messageId =
+      this.acpBackgroundMessageIds.get(historyKey) ?? crypto.randomUUID()
+    this.acpBackgroundMessageIds.set(historyKey, messageId)
+    let message = history.find((entry) => entry.id === messageId)
+    if (message) {
+      message.parts = [{ type: 'text', text: reply.text }]
+    } else {
+      message = {
+        id: messageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: reply.text }],
+      }
+      history.push(message)
+    }
+    if (context?.persist) {
+      await this.persistConversation({
+        ...context.savedAs,
+        messages: [...history],
+      }).catch((error) => {
+        logger.warn('Failed to save a background ACP reply', {
+          conversationId: reply.conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+    const before = history.filter((entry) => entry.id !== messageId)
+    try {
+      await this.conversationRuns.start({
+        conversationId: reply.conversationId,
+        messages: history,
+        panelsVisible: true,
+        accessMode: this.modeAfterRun(reply.conversationId),
+        saved: context?.persist ?? false,
+        createStream: async (_signal, _runId, updateMessages) => {
+          updateMessages(
+            this.fullTranscript(reply.conversationId, before),
+            true,
+          )
+          const textId = crypto.randomUUID()
+          const chunks: UIMessageChunk[] = [
+            { type: 'start', messageId },
+            { type: 'text-start', id: textId },
+            { type: 'text-delta', id: textId, delta: reply.text },
+            { type: 'text-end', id: textId },
+            { type: 'finish', finishReason: 'stop' },
+          ]
+          let index = 0
+          return new ReadableStream<UIMessageChunk>({
+            pull: (controller) => {
+              if (index < chunks.length) {
+                controller.enqueue(chunks[index++])
+                return
+              }
+              updateMessages(
+                this.fullTranscript(reply.conversationId, history),
+                true,
+              )
+              controller.close()
+            },
+          })
+        },
+      })
+    } catch (error) {
+      if (!(error instanceof ConversationRunAlreadyActiveError)) {
+        logger.warn('Failed to show a background ACP reply', {
+          conversationId: reply.conversationId,
+          ...anyErrorLog(error),
+        })
+      }
+    }
   }
 
   /** Adds what Roo said after a run to the chat the run was in. */
@@ -3709,6 +3817,10 @@ export class ChatService {
       agentId: agent.id,
       modelId: streamInput.agent.modelId,
     }
+    this.acpBackgroundContexts.set(historyKey, {
+      persist: shouldPersist(request),
+      savedAs,
+    })
     await this.saveTurnStart(request, savedAs, history)
     abortSignal.throwIfAborted()
     let stream: ReadableStream<UIMessageChunk>
@@ -4597,6 +4709,12 @@ export class ChatService {
       serverPort: this.deps.serverPort,
       resourcesDir: this.deps.resourcesDir,
     })
+    if (!this.backgroundRepliesAttached) {
+      this.backgroundRepliesAttached = true
+      this.acpRuntime.subscribeBackgroundReplies?.((reply) => {
+        void this.deliverBackgroundReply(reply)
+      })
+    }
     return this.acpRuntime
   }
 

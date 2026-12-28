@@ -57,7 +57,23 @@ function deps(
     pageRules: unknown[]
   }> = []
   let streamAttempt = 0
+  const backgroundListeners: Array<
+    (reply: { agentId: string; conversationId: string; text: string }) => void
+  > = []
   const acpRuntime = {
+    subscribeBackgroundReplies(
+      listener: (reply: {
+        agentId: string
+        conversationId: string
+        text: string
+      }) => void,
+    ) {
+      backgroundListeners.push(listener)
+      return () => {
+        const index = backgroundListeners.indexOf(listener)
+        if (index >= 0) backgroundListeners.splice(index, 1)
+      }
+    },
     async stream(input: AcpAgentStreamInput) {
       const error =
         streamAttempt === 0 && options.firstStreamError
@@ -181,6 +197,13 @@ function deps(
     resolveTabIds,
     taskNotices,
     warmCalls,
+    background: (reply: {
+      agentId: string
+      conversationId: string
+      text: string
+    }) => {
+      for (const listener of backgroundListeners) listener(reply)
+    },
   }
 }
 
@@ -270,6 +293,56 @@ describe('a download after the agent has finished', () => {
     expect(await first).toBe(true)
     await runs.delete(conversationId)
     expect(await late[0](async () => {})).toBe(false)
+  })
+})
+
+describe('an ACP reply after the turn ends', () => {
+  it('appears as a new assistant message in the chat and is saved', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    const response = await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId,
+        message: 'run the long build in the background',
+        accessMode: 'full',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+    await response.text()
+    await Bun.sleep(5)
+
+    fixture.background({
+      agentId: AGENT_ID,
+      conversationId,
+      text: 'The build finished.',
+    })
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const last = fixture.conversationRuns
+        .getSnapshot(conversationId)
+        ?.messages.at(-1)
+      if (
+        last?.role === 'assistant' &&
+        JSON.stringify(last.parts).includes('The build finished.')
+      ) {
+        break
+      }
+      await Bun.sleep(5)
+    }
+
+    const snapshot = fixture.conversationRuns.getSnapshot(conversationId)
+    expect(snapshot?.status).toBe('completed')
+    expect(snapshot?.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'The build finished.' }],
+    })
+    expect(
+      JSON.stringify(fixture.conversationStore.save.mock.lastCall),
+    ).toContain('The build finished.')
+    expect(fixture.calls).toHaveLength(1)
   })
 })
 

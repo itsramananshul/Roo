@@ -16,6 +16,8 @@ import type { AcpSessionRecord, AcpSessionStore } from 'acpx/runtime'
 export class UnsavedSessionStore implements AcpSessionStore {
   private readonly records = new Map<string, AcpSessionRecord>()
 
+  constructor(private readonly onSave?: (record: AcpSessionRecord) => void) {}
+
   // Copies, as with a file: acpx goes on changing the record it saved.
   async load(sessionId: string): Promise<AcpSessionRecord | undefined> {
     return structuredClone(this.records.get(sessionId))
@@ -23,6 +25,7 @@ export class UnsavedSessionStore implements AcpSessionStore {
 
   async save(record: AcpSessionRecord): Promise<void> {
     this.records.set(record.acpxRecordId, structuredClone(record))
+    this.onSave?.(record)
   }
 
   delete(sessionId: string): void {

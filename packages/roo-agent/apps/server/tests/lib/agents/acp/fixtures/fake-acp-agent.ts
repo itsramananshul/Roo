@@ -24,6 +24,8 @@
  * - `background`: one text chunk, then silence; a cancel ends it as
  *   `cancelled`, but like a CLI whose background task finishes, the agent
  *   works on by itself 2.5 s later (logged as `works-by-itself`).
+ * - `late-reply`: one text chunk and a finished turn, then a second text
+ *   chunk on its own after the turn ended, like a background task's answer.
  * - `usage-limit`, `signed-out`: the prompt fails that way while the process runs on
  *   account "A", else one text chunk naming the account.
  * - `overloaded`: the prompt fails for a reason that is not the account's.
@@ -246,6 +248,14 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
       say(sessionId, `${turn}: started a background task`)
       background.add(sessionId)
       pending.set(sessionId, id)
+      return
+    case 'late-reply':
+      say(sessionId, `${turn}: first`)
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+      setTimeout(
+        () => say(sessionId, `${turn}: finished later`),
+        Number(limit) || 250,
+      )
       return
     case 'exit':
       say(sessionId, `${turn}: about to exit`)
