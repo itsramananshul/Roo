@@ -486,20 +486,17 @@ export class MemoryService {
             current.updatedAt !== seen.updatedAt
           )
             continue
+          // A note the user wrote or pinned is theirs: never delete it.
+          if (current.source !== 'auto' || current.pinned) continue
           await this.store.deleteNote(id)
         }
         for (const { note, scope } of accepted.slice(0, 5)) {
-          // A replacement stays pinned when the note it replaces was pinned.
-          const pinned = (note.supersedes ?? []).some(
-            (id) => allowedIds.has(id) && candidateById.get(id)?.pinned,
-          )
           await this.store.addNote({
             text: note.text,
             kind: note.kind,
             source: 'auto',
             conversationId: input.conversationId,
             scope,
-            pinned,
           })
         }
       }
