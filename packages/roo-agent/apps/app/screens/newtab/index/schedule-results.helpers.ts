@@ -11,27 +11,21 @@ export function countRunningRuns(runs: readonly ScheduledJobRun[]): number {
   return runs.filter((run) => run.status === 'running').length
 }
 
-/** The jobs the home card shows when it opens: active first, then paused. */
-export function firstScheduleCardIds(
+/**
+ * The jobs the home card shows. Jobs already shown keep their place, so
+ * pausing one moves nothing; free places go to the others, active first.
+ */
+export function nextScheduleCardIds(
   jobs: readonly ScheduledJob[],
+  shownIds: readonly string[],
   max: number,
 ): string[] {
-  return [...jobs]
+  const kept = shownIds.filter((id) => jobs.some((job) => job.id === id))
+  const others = jobs
+    .filter((job) => !kept.includes(job.id))
     .sort((a, b) => Number(b.enabled) - Number(a.enabled))
-    .slice(0, max)
     .map((job) => job.id)
-}
-
-/** The remembered card jobs that still exist, in the same order. */
-export function orderScheduleCardJobs(
-  jobs: readonly ScheduledJob[],
-  ids: readonly string[],
-): ScheduledJob[] {
-  const byId = new Map(jobs.map((job) => [job.id, job]))
-  return ids.flatMap((id) => {
-    const job = byId.get(id)
-    return job ? [job] : []
-  })
+  return [...kept, ...others].slice(0, max)
 }
 
 /** Pick the runs the home widget shows: all in-flight runs first, then the most

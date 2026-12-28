@@ -6,8 +6,7 @@ import type {
 import {
   countRunningRuns,
   findRunWithJob,
-  firstScheduleCardIds,
-  orderScheduleCardJobs,
+  nextScheduleCardIds,
   selectDisplayedRuns,
 } from './schedule-results.helpers'
 
@@ -70,19 +69,31 @@ describe('selectDisplayedRuns', () => {
 describe('the home Schedules card order', () => {
   it('keeps a paused job in its row instead of sliding the next one in', () => {
     const five = [1, 2, 3, 4, 5].map((n) => job(`j${n}`, `Task ${n}`))
-    const order = firstScheduleCardIds(five, 4)
+    const order = nextScheduleCardIds(five, [], 4)
     expect(order).toEqual(['j1', 'j2', 'j3', 'j4'])
 
     const paused = five.map((item) =>
       item.id === 'j2' ? { ...item, enabled: false } : item,
     )
-    const shown = orderScheduleCardJobs(paused, order).slice(0, 4)
-    expect(shown.map((item) => item.name)).toEqual([
-      'Task 1',
-      'Task 2',
-      'Task 3',
-      'Task 4',
-    ])
+    expect(nextScheduleCardIds(paused, order, 4)).toEqual(order)
+  })
+
+  it('shows a task added later, and fills the row of a deleted one', () => {
+    const jobs = [1, 2, 3, 4, 5].map((n) => job(`j${n}`, `Task ${n}`))
+    const names = (list: typeof jobs, order: string[]) =>
+      nextScheduleCardIds(list, order, 4)
+    const first = names(jobs.slice(0, 1), [])
+    expect(first).toEqual(['j1'])
+    const second = names(jobs.slice(0, 2), first)
+    expect(second).toEqual(['j1', 'j2'])
+    const full = names(jobs, second)
+    expect(full).toEqual(['j1', 'j2', 'j3', 'j4'])
+    expect(
+      names(
+        jobs.filter((item) => item.id !== 'j2'),
+        full,
+      ),
+    ).toEqual(['j1', 'j3', 'j4', 'j5'])
   })
 
   it('puts active jobs first when the page opens', () => {
@@ -90,7 +101,7 @@ describe('the home Schedules card order', () => {
       { ...job('paused', 'Paused'), enabled: false },
       job('active', 'Active'),
     ]
-    expect(firstScheduleCardIds(mixed, 4)).toEqual(['active', 'paused'])
+    expect(nextScheduleCardIds(mixed, [], 4)).toEqual(['active', 'paused'])
   })
 })
 

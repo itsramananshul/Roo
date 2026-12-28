@@ -19,11 +19,7 @@ import {
 } from '@/modules/schedules/schedules.hooks'
 import { withStoppingNotice } from '@/modules/schedules/stoppingNotice'
 import { formatSchedule } from '@/screens/scheduled-tasks/ScheduledTaskCard'
-import {
-  findRunWithJob,
-  firstScheduleCardIds,
-  orderScheduleCardJobs,
-} from './schedule-results.helpers'
+import { findRunWithJob, nextScheduleCardIds } from './schedule-results.helpers'
 
 dayjs.extend(relativeTime)
 
@@ -74,14 +70,16 @@ export const ScheduleResults: FC = () => {
   const latestRuns = useMemo(() => latestRunByJob(jobRuns), [jobRuns])
   // Keep the same rows while this page stays open, so pausing one does not
   // move another job under the pointer. Opening the page again re-sorts them.
-  const cardOrder = useRef<string[] | null>(null)
+  const shownIds = useRef<string[]>([])
   const displayedJobs = useMemo(() => {
-    if (cardOrder.current === null && jobs.length > 0) {
-      cardOrder.current = firstScheduleCardIds(jobs, MAX_DISPLAY_COUNT)
-    }
-    return cardOrder.current
-      ? orderScheduleCardJobs(jobs, cardOrder.current)
-      : []
+    shownIds.current = nextScheduleCardIds(
+      jobs,
+      shownIds.current,
+      MAX_DISPLAY_COUNT,
+    )
+    return shownIds.current.flatMap(
+      (id) => jobs.find((job) => job.id === id) ?? [],
+    )
   }, [jobs])
 
   const openSchedules = () => navigate('/scheduled')
