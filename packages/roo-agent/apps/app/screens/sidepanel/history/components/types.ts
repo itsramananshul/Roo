@@ -11,11 +11,10 @@ export interface HistoryConversation {
   isRunning?: boolean
 }
 
-export type TimeGroup = 'today' | 'thisWeek' | 'thisMonth' | 'older'
+export type TimeGroup = 'today' | 'yesterday' | 'earlier'
 
 export interface GroupedConversations {
   today: HistoryConversation[]
-  thisWeek: HistoryConversation[]
-  thisMonth: HistoryConversation[]
-  older: HistoryConversation[]
+  yesterday: HistoryConversation[]
+  earlier: HistoryConversation[]
 }

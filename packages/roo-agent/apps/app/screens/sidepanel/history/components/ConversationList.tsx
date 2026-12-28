@@ -64,9 +64,8 @@ export const ConversationList: FC<ConversationListProps> = ({
 
   const hasConversations =
     groupedConversations.today.length > 0 ||
-    groupedConversations.thisWeek.length > 0 ||
-    groupedConversations.thisMonth.length > 0 ||
-    groupedConversations.older.length > 0
+    groupedConversations.yesterday.length > 0 ||
+    groupedConversations.earlier.length > 0
 
   return (
     <div className="w-full p-3">
@@ -104,22 +103,15 @@ export const ConversationList: FC<ConversationListProps> = ({
             activeConversationId={activeConversationId}
           />
           <ConversationGroup
-            label={TIME_GROUP_LABELS.thisWeek}
-            conversations={groupedConversations.thisWeek}
+            label={TIME_GROUP_LABELS.yesterday}
+            conversations={groupedConversations.yesterday}
             onDelete={onDelete}
             onOpen={onOpen}
             activeConversationId={activeConversationId}
           />
           <ConversationGroup
-            label={TIME_GROUP_LABELS.thisMonth}
-            conversations={groupedConversations.thisMonth}
-            onDelete={onDelete}
-            onOpen={onOpen}
-            activeConversationId={activeConversationId}
-          />
-          <ConversationGroup
-            label={TIME_GROUP_LABELS.older}
-            conversations={groupedConversations.older}
+            label={TIME_GROUP_LABELS.earlier}
+            conversations={groupedConversations.earlier}
             onDelete={onDelete}
             onOpen={onOpen}
             activeConversationId={activeConversationId}
