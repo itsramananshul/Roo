@@ -1,3 +1,4 @@
+import { catalogSupportsReasoning } from './models-dev'
 import type { LlmProviderConfig } from './types'
 
 /**
@@ -35,6 +36,12 @@ export async function testProvider(
         apiKey: provider.apiKey,
         baseUrl: provider.baseUrl,
         headers: provider.headers,
+        reasoningEffort: provider.reasoningEffort,
+        reasoningSummary: provider.reasoningSummary,
+        supportsReasoning: catalogSupportsReasoning(
+          provider.type,
+          provider.modelId,
+        ),
         // Azure
         resourceName: provider.resourceName,
         // Bedrock

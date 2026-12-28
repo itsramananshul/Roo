@@ -100,6 +100,30 @@ describe('hydrateChatProvider', () => {
     expect(ChatRequestSchema.safeParse(recorded).success).toBe(true)
   })
 
+  // The form of 0.0.203 saved "high" for each of these providers, unasked.
+  it('does not take the effort an old form saved for a choice', async () => {
+    const effortOf = async (overrides: Partial<ProviderRow>) => {
+      const result = await hydrateChatProvider(
+        request({ target: { type: 'browseros', providerId: 'anthropic-1' } }),
+        lookup([row({ type: 'openai-compatible', ...overrides })]),
+      )
+      return result.ok && result.request.reasoningEffort
+    }
+    const chosen = '{"chosen":["reasoningEffort"]}'
+    expect(await effortOf({ reasoningEffort: 'high' })).toBeUndefined()
+    expect(await effortOf({ reasoningEffort: 'low' })).toBe('low')
+    expect(
+      await effortOf({ reasoningEffort: 'high', customConfig: chosen }),
+    ).toBe('high')
+    expect(
+      await effortOf({ reasoningEffort: 'high', customConfig: 'not json' }),
+    ).toBeUndefined()
+    // These were always sent, so they keep being sent.
+    for (const type of ['openai', 'ollama', 'lmstudio', 'moonshot']) {
+      expect(await effortOf({ type, reasoningEffort: 'high' })).toBe('high')
+    }
+  })
+
   it('falls back to the selected provider when none is named', async () => {
     const result = await hydrateChatProvider(
       request(),

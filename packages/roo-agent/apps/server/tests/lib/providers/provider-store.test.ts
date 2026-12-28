@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createProvidersRoutes } from '../../../src/api/routes/providers'
+import { providerRowToLlmConfig } from '../../../src/api/services/chat-provider-config'
 import { closeDb, getDb, initializeDb } from '../../../src/lib/db'
 import { providers } from '../../../src/lib/db/schema'
 import { dbProviderStore } from '../../../src/lib/providers/provider-store'
@@ -388,6 +389,56 @@ describe('dbProviderStore', () => {
     expect(text).not.toContain('fake-stored-key')
     expect(JSON.parse(text)).toMatchObject({
       provider: { name: 'Renamed', hasApiKey: true },
+    })
+  })
+
+  describe('settings an old form saved unasked', () => {
+    const routes = createProvidersRoutes()
+    const compatible = { ...baseProvider(), type: 'openai-compatible' }
+
+    async function read() {
+      const response = await routes.request(`/${PROVIDER_ID}`)
+      return (await response.json()).provider
+    }
+    async function save(settings: Record<string, unknown>) {
+      const response = await routes.request(`/${PROVIDER_ID}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...compatible, ...settings }),
+      })
+      expect(response.status).toBe(200)
+      return (await response.json()).provider
+    }
+    async function sent() {
+      const row = await dbProviderStore.getWithCredentials(PROVIDER_ID)
+      if (!row) throw new Error('not saved')
+      return providerRowToLlmConfig(row)
+    }
+
+    test('an old effort is not a choice, and saving the form keeps it so', async () => {
+      useTempDb()
+      await dbProviderStore.upsert({ ...compatible, reasoningEffort: 'high' })
+
+      const shown = await read()
+      expect(shown.reasoningEffort).toBeNull()
+      expect((await sent()).reasoningEffort).toBeUndefined()
+
+      await save({ name: 'Renamed', reasoningEffort: shown.reasoningEffort })
+      expect((await sent()).reasoningEffort).toBeUndefined()
+    })
+
+    test('a chosen effort is sent, and can be taken back', async () => {
+      useTempDb()
+      await dbProviderStore.upsert({ ...compatible, reasoningEffort: 'high' })
+
+      expect((await save({ reasoningEffort: 'high' })).reasoningEffort).toBe(
+        'high',
+      )
+      expect((await read()).reasoningEffort).toBe('high')
+      expect((await sent()).reasoningEffort).toBe('high')
+
+      expect((await save({})).reasoningEffort).toBeNull()
+      expect((await sent()).reasoningEffort).toBeUndefined()
     })
   })
 })

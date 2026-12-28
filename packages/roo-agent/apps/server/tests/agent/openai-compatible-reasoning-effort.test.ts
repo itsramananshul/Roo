@@ -68,3 +68,122 @@ describe('OpenAI provider with a prefixed model name', () => {
     expect(body.reasoning).toBeUndefined()
   })
 })
+
+describe('a server that refuses the reasoning effort', () => {
+  const LITELLM =
+    "litellm.UnsupportedParamsError: openai does not support parameters: ['reasoning_effort'], for model=m."
+  const answer = () =>
+    new Response(
+      'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } },
+    )
+
+  type Body = Record<string, unknown>
+
+  async function chatWith(
+    refusal: (body: Body) => { status: number; message: string } | undefined,
+    overrides: Partial<ResolvedAgentConfig> = {},
+  ) {
+    const bodies: Body[] = []
+    globalThis.fetch = (async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      bodies.push(body)
+      const refused = refusal(body)
+      if (!refused) return answer()
+      return Response.json(
+        { error: { message: refused.message } },
+        { status: refused.status },
+      )
+    }) as typeof fetch
+    const config: ResolvedAgentConfig = {
+      conversationId: 'conversation-1',
+      provider: 'openai-compatible',
+      model: 'm',
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      reasoningEffort: 'high',
+      ...overrides,
+    }
+    const { model } = await createLanguageModel(config)
+    const say = async () => {
+      let failure: unknown
+      const agent = new ToolLoopAgent({
+        model,
+        maxRetries: 0,
+        ...buildAgentReasoningConfig(config),
+        onError: ({ error }: { error: unknown }) => {
+          failure = error
+        },
+      } as ConstructorParameters<typeof ToolLoopAgent>[0])
+      const result = await agent.stream({ prompt: 'hello' })
+      let text = ''
+      for await (const part of result.textStream) text += part
+      return failure ?? text
+    }
+    return { bodies, say }
+  }
+
+  const efforts = (bodies: Body[]) =>
+    bodies.map((body) => body.reasoning_effort)
+
+  it.each([400, 422])(
+    'answers without it and remembers that (%i)',
+    async (status) => {
+      const { bodies, say } = await chatWith((body) =>
+        body.reasoning_effort ? { status, message: LITELLM } : undefined,
+      )
+      expect(await say()).toBe('ok')
+      expect(await say()).toBe('ok')
+      expect(efforts(bodies)).toEqual(['high', undefined, undefined])
+    },
+  )
+
+  it('leaves out the temperature too when that is refused as well', async () => {
+    const { bodies, say } = await chatWith(
+      (body) => {
+        if (body.reasoning_effort) return { status: 400, message: LITELLM }
+        if (body.temperature === undefined) return undefined
+        return { status: 400, message: "'temperature' is not supported" }
+      },
+      { temperature: 0.7 },
+    )
+    expect(await say()).toBe('ok')
+    expect(await say()).toBe('ok')
+    expect(bodies).toHaveLength(4)
+  })
+
+  it('keeps the temperature when only the effort is refused', async () => {
+    const { bodies, say } = await chatWith(
+      (body) =>
+        body.reasoning_effort ? { status: 400, message: LITELLM } : undefined,
+      { temperature: 0.7 },
+    )
+    expect(await say()).toBe('ok')
+    expect(bodies.map((body) => body.temperature)).toEqual([0.7, 0.7])
+  })
+
+  it('shows the first refusal when leaving it out does not help', async () => {
+    let requests = 0
+    const { bodies, say } = await chatWith(() => {
+      requests += 1
+      if (requests > 2) return undefined
+      return {
+        status: 400,
+        message: `Bad request ${requests}: reasoning_effort`,
+      }
+    })
+    expect(String(await say())).toContain('Bad request 1')
+    expect(await say()).toBe('ok')
+    expect(efforts(bodies)).toEqual(['high', undefined, 'high'])
+  })
+
+  it('does not repeat a request refused for another reason', async () => {
+    for (const refusal of [
+      { status: 400, message: 'Context too long' },
+      { status: 429, message: 'Too many requests with reasoning_effort' },
+    ]) {
+      const { bodies, say } = await chatWith(() => refusal)
+      expect(String(await say())).toContain(refusal.message)
+      expect(bodies).toHaveLength(1)
+    }
+  })
+})

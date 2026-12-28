@@ -34,10 +34,9 @@ import type { ResolvedLLMConfig } from './types'
 type ProviderFactory = (config: ResolvedLLMConfig) => LanguageModel
 
 // This is the SECOND provider pipeline in the repo (the first being
-// `agent/provider-factory.ts`, used by chat). This one drives
-// `/test-provider` and `/refine-prompt`. Any baseUrl-related fix must
-// land in BOTH pipelines or the test button silently ignores what
-// the chat path honors. See PR #1905 for the sibling change.
+// `agent/provider-factory.ts`, used by chat and `/test-provider`). This one
+// drives `/refine-prompt` and memory. Any baseUrl-related fix must land in
+// BOTH pipelines. See PR #1905 for the sibling change.
 function createAnthropicModel(config: ResolvedLLMConfig): LanguageModel {
   if (!config.apiKey) throw new Error('Anthropic provider requires apiKey')
   return createAnthropic({

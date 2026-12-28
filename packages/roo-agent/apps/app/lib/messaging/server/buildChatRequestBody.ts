@@ -1,21 +1,7 @@
 import type { PageSnapshot } from '@roo/shared/schemas/browser-context'
-import { getModelsDevModels } from '@/lib/llm-providers/models-dev'
+import { catalogSupportsReasoning } from '@/lib/llm-providers/models-dev'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
-
-/**
- * Resolves whether the selected model supports reasoning from the models.dev
- * catalog. Unknown/custom models stay unknown: the server still attempts
- * reasoning for them, but never forces it on a model that may refuse it.
- */
-function resolvesSupportsReasoning(
-  provider: LlmProviderConfig,
-): boolean | undefined {
-  const model = getModelsDevModels(provider.type).find(
-    (m) => m.id === provider.modelId,
-  )
-  return model?.supportsReasoning
-}
 
 export interface ChatHistoryEntry {
   role: 'user' | 'assistant'
@@ -137,7 +123,9 @@ export const buildChatRequestBody = ({
   // Sent because the caller can override what the provider says, and because
   // the reasoning answer comes from a model catalogue the extension bundles.
   supportsImages: supportsImages ?? provider?.supportsImages,
-  supportsReasoning: provider ? resolvesSupportsReasoning(provider) : undefined,
+  supportsReasoning: provider
+    ? catalogSupportsReasoning(provider.type, provider.modelId)
+    : undefined,
   previousConversation,
   persist,
   retry,

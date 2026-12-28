@@ -14,15 +14,27 @@ mock.module('@/modules/browser/capabilities.hooks', () => ({
   useCapabilities: () => ({ supports: () => true }),
 }))
 mock.module('@/modules/browser/agent-server-url.hooks', () => ({
-  useAgentServerUrl: () => ({ baseUrl: undefined }),
+  useAgentServerUrl: () => ({ baseUrl: 'http://127.0.0.1:1' }),
+}))
+let tested: LlmProviderConfig[]
+mock.module('@/lib/llm-providers/testProvider', () => ({
+  testProvider: async (provider: LlmProviderConfig) => {
+    tested.push(provider)
+    return { success: true, message: 'ok' }
+  },
 }))
 // The two controls that need a real browser, reduced to what they report.
 mock.module('@/components/ui/checkbox', () => ({ Checkbox: () => null }))
 let choose: (value: string) => void
+let effort: { value: string; choose: typeof choose }
+const EFFORTS = ['default', 'low', 'medium', 'high']
 mock.module('@/components/ui/select', () => ({
   Select: (props: { value: string; onValueChange: typeof choose }) => {
     if (providerTypeOptions.some(({ value }) => value === props.value)) {
       choose = props.onValueChange
+    }
+    if (EFFORTS.includes(props.value)) {
+      effort = { value: props.value, choose: props.onValueChange }
     }
     return null
   },
@@ -63,6 +75,7 @@ const edit = (
   type: ProviderType,
   modelId: string,
   contextWindow: number,
+  values: Partial<LlmProviderConfig> = {},
 ): Promise<void> =>
   show({
     id: 'saved',
@@ -76,6 +89,7 @@ const edit = (
     temperature: 0.2,
     createdAt: 1,
     updatedAt: 1,
+    ...values,
   })
 
 const contextWindow = () =>
@@ -106,6 +120,7 @@ const pickType = (type: ProviderType) => act(async () => choose(type))
 
 beforeEach(() => {
   saves = []
+  tested = []
   save = async () => {}
 })
 afterEach(removeDialog)
@@ -167,6 +182,54 @@ describe('pressing Save twice', () => {
 
     expect(saves).toHaveLength(2)
     expect(dialogState()).toBe('closed')
+  })
+})
+
+async function pressTest() {
+  const button = [...document.querySelectorAll('button')].find(
+    (each) => each.textContent === 'Test',
+  )
+  await act(async () => {
+    await handlersOf(button).onClick({})
+  })
+}
+
+describe('reasoning effort of an OpenAI-compatible provider', () => {
+  const chooseEffort = (value: string) => act(async () => effort.choose(value))
+
+  it('is the provider default until the user chooses one', async () => {
+    await edit('openai-compatible', 'my-model', 8192)
+    expect(effort.value).toBe('default')
+    await pressTest()
+    await pressSubmit()
+    expect(tested[0]?.reasoningEffort).toBeUndefined()
+    expect(saves[0]?.reasoningEffort).toBeUndefined()
+  })
+
+  it('is tested and saved as chosen', async () => {
+    await edit('openai-compatible', 'my-model', 8192)
+    await chooseEffort('high')
+    expect(effort.value).toBe('high')
+    await pressTest()
+    await pressSubmit()
+    expect(tested[0]?.reasoningEffort).toBe('high')
+    expect(saves[0]?.reasoningEffort).toBe('high')
+  })
+
+  it('can be given back to the provider', async () => {
+    await edit('openai-compatible', 'my-model', 8192, {
+      reasoningEffort: 'low',
+    })
+    expect(effort.value).toBe('low')
+    await chooseEffort('default')
+    await pressSubmit()
+    expect(saves[0]?.reasoningEffort).toBeUndefined()
+  })
+
+  it('starts as the default after switching to such a provider', async () => {
+    await edit('openai', 'gpt-4o', GPT_4O)
+    await pickType('openai-compatible')
+    expect(effort.value).toBe('default')
   })
 })
 

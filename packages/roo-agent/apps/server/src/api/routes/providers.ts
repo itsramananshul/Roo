@@ -9,8 +9,13 @@ import { LLMHeadersSchema } from '@roo/shared/schemas/llm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
+  chosenSettings,
+  chosenSettingsColumns,
+} from '../../lib/providers/chosen-settings'
+import {
   dbProviderStore,
   type ProviderStore,
+  type PublicProviderRow,
 } from '../../lib/providers/provider-store'
 import type { Env } from '../types'
 
@@ -43,26 +48,37 @@ const UpsertProviderSchema = z.object({
   createdAt: z.number().optional(),
 })
 
+/** The row as the app sees it: a setting the user never chose is null. */
+function toProvider(row: PublicProviderRow) {
+  return row.kind === 'acp' ? row : { ...row, ...chosenSettings(row) }
+}
+
+function toProviderOrNull(row: PublicProviderRow | null) {
+  return row && toProvider(row)
+}
+
 export function createProvidersRoutes(options: { store?: ProviderStore } = {}) {
   const store = options.store ?? dbProviderStore
 
   return (
     new Hono<Env>()
-      .get('/', async (c) => c.json({ providers: await store.list() }))
+      .get('/', async (c) =>
+        c.json({ providers: (await store.list()).map(toProvider) }),
+      )
       // The one selected provider, of any kind. Kept ahead of /:providerId so
       // the literal path is not read as an id.
       .get('/default', async (c) =>
-        c.json({ provider: await store.getDefault() }),
+        c.json({ provider: toProviderOrNull(await store.getDefault()) }),
       )
       .put('/default', zValidator('json', SetDefaultSchema), async (c) => {
         const updated = await store.setDefault(c.req.valid('json').providerId)
         if (!updated) return c.json({ error: 'Unknown provider' }, 404)
-        return c.json({ provider: await store.getDefault() })
+        return c.json({ provider: toProviderOrNull(await store.getDefault()) })
       })
       .get('/:providerId', zValidator('param', IdParamSchema), async (c) => {
         const provider = await store.get(c.req.valid('param').providerId)
         if (!provider) return c.json({ error: 'Unknown provider' }, 404)
-        return c.json({ provider })
+        return c.json({ provider: toProvider(provider) })
       })
       .put(
         '/:providerId',
@@ -71,8 +87,9 @@ export function createProvidersRoutes(options: { store?: ProviderStore } = {}) {
         async (c) => {
           const id = c.req.valid('param').providerId
           // The saved row holds the credentials; answer with the public one.
-          await store.upsert({ ...c.req.valid('json'), id })
-          return c.json({ provider: await store.get(id) })
+          const input = c.req.valid('json')
+          await store.upsert({ ...input, ...chosenSettingsColumns(input), id })
+          return c.json({ provider: toProviderOrNull(await store.get(id)) })
         },
       )
       .delete('/:providerId', zValidator('param', IdParamSchema), async (c) => {
