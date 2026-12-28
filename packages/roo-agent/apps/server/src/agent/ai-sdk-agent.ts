@@ -583,6 +583,9 @@ export class AiSdkAgent {
       const agentSettings: ConstructorParameters<typeof ToolLoopAgent>[0] = {
         model,
         instructions,
+        ...(config.resolvedConfig.maxOutputTokens
+          ? { maxOutputTokens: config.resolvedConfig.maxOutputTokens }
+          : {}),
         tools: agentTools,
         ...(config.resolvedConfig.temperature !== undefined && {
           temperature: config.resolvedConfig.temperature,

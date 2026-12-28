@@ -83,7 +83,7 @@ import {
   restoreServerConversation,
 } from './chat-session-restore'
 import type { ChatAccessMode } from './chat-types'
-import { addContentFilterNotice } from './content-filter-notice'
+import { addReplyNotice } from './content-filter-notice'
 import {
   buildForkHint,
   ForkUnavailableError,
@@ -973,11 +973,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       if (!localStreamConversationRef.current) attachmentRef.current?.retry()
     },
     onFinish: async ({ message, messages, isAbort, isError, finishReason }) => {
-      const nextMessages = addContentFilterNotice(
-        messages,
-        message,
-        finishReason,
-      )
+      const nextMessages = addReplyNotice(messages, message, finishReason)
       if (nextMessages !== messages) {
         setMessages(nextMessages)
       }

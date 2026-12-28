@@ -102,6 +102,19 @@ describe('buildChatRequestBody', () => {
 
   // Azure forces reasoning on a model confirmed to reason, and a deployment of
   // gpt-4o refuses it. A deployment name the catalogue lacks confirms nothing.
+  it('sends the reply length the catalogue knows for the model', () => {
+    const known = buildChatRequestBody({
+      conversationId: '6ff46e3b-e45a-40a4-9157-ca520e800f43',
+      provider: { ...provider, type: 'openai', modelId: 'gpt-5' },
+    })
+    expect(typeof known.maxOutputTokens).toBe('number')
+    const unknown = buildChatRequestBody({
+      conversationId: '6ff46e3b-e45a-40a4-9157-ca520e800f43',
+      provider: { ...provider, type: 'anthropic', modelId: 'not-in-catalogue' },
+    })
+    expect('maxOutputTokens' in unknown).toBe(false)
+  })
+
   it('says a model reasons only when the catalogue does', () => {
     const answer = (modelId: string) =>
       buildChatRequestBody({
