@@ -11,6 +11,7 @@ import type {
   CreateAcpAgentInput,
   UpdateAcpAgentInput,
 } from '../../../src/lib/agents/storage/acp-agent-store'
+import type { RemovedAcpAgentsStore } from '../../../src/lib/agents/storage/removed-acp-agents'
 
 class MemoryStore {
   agents: AcpAgentDefinition[] = []
@@ -35,6 +36,25 @@ class MemoryStore {
   }
   async delete(_id: string): Promise<boolean> {
     throw new Error('scan and refresh must never delete an agent')
+  }
+}
+
+class DeletableMemoryStore extends MemoryStore {
+  override async delete(id: string): Promise<boolean> {
+    const index = this.agents.findIndex((agent) => agent.id === id)
+    if (index < 0) return false
+    this.agents.splice(index, 1)
+    return true
+  }
+}
+
+class MemoryRemovedAgents implements RemovedAcpAgentsStore {
+  agents: AcpAgentDefinition[] = []
+  async list() {
+    return [...this.agents]
+  }
+  async add(agent: AcpAgentDefinition) {
+    this.agents.push(agent)
   }
 }
 
@@ -108,6 +128,65 @@ describe('POST /agents/scan', () => {
     ])
     expect(detectClis).toHaveBeenCalledTimes(1)
     expect(store.agents).toHaveLength(2)
+  })
+
+  it('does not add back an agent the user deleted, but still adds by hand', async () => {
+    const store = new DeletableMemoryStore()
+    const removedAgents = new MemoryRemovedAgents()
+    const claude: DetectedCli = {
+      kind: 'claude',
+      name: 'Claude Code',
+      path: '/bin/claude',
+      version: '1.0.0',
+      launch: { agentType: 'claude' },
+    }
+    const routes = createAgentRoutes({
+      store,
+      removedAgents,
+      detectClis: async () => [claude],
+    })
+    const agent = await store.create({ name: 'Claude Code', type: 'claude' })
+
+    expect(
+      (await routes.request(`/${agent.id}`, { method: 'DELETE' })).status,
+    ).toBe(200)
+    expect(store.agents).toHaveLength(0)
+
+    const scan = await (await routes.request('/scan', post)).json()
+    expect(scan.added).toEqual([])
+    expect(scan.found).toEqual([
+      expect.objectContaining({ kind: 'claude', removedByUser: true }),
+    ])
+    expect(store.agents).toHaveLength(0)
+
+    const manual = await routes.request('/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Claude Code', type: 'claude' }),
+    })
+    expect(manual.status).toBe(201)
+    expect(store.agents).toHaveLength(1)
+  })
+
+  it('does not add back a deleted custom agent for the same CLI', async () => {
+    const store = new DeletableMemoryStore()
+    const removedAgents = new MemoryRemovedAgents()
+    const routes = createAgentRoutes({
+      store,
+      removedAgents,
+      detectClis: async () => [detected[1] as DetectedCli],
+    })
+    const agent = await store.create({
+      name: 'Gemini CLI',
+      type: 'custom',
+      customConfig: { command: 'gemini --acp', icon: 'gemini' },
+    })
+
+    await routes.request(`/${agent.id}`, { method: 'DELETE' })
+    const scan = await (await routes.request('/scan', post)).json()
+    expect(scan.added).toEqual([])
+    expect(scan.found[0]).toMatchObject({ kind: 'gemini', removedByUser: true })
+    expect(store.agents).toHaveLength(0)
   })
 })
 
