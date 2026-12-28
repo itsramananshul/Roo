@@ -44,19 +44,17 @@ export function createSecretsRoutes(deps: SecretsRouteDeps = {}) {
   const states = deps.storageStates ?? getStorageStateStore
   return new Hono<Env>()
     .use(async (c, next) => {
-      await totp().recover?.()
-      await states().recover?.()
       await next()
       c.header('Cache-Control', 'no-store')
     })
-    .get('/totp', (c) => c.json(totp().settings()))
+    .get('/totp', async (c) => c.json(await totp().checkedSettings()))
     .put('/totp/settings', zValidator('json', TotpSettingsSchema), async (c) =>
       c.json(await totp().setEnabled(c.req.valid('json').enabled)),
     )
     .post('/totp', zValidator('json', TotpAddSchema), async (c) => {
       try {
         const entry = await totp().add(c.req.valid('json'))
-        return c.json({ entry, settings: totp().settings() }, 201)
+        return c.json({ entry, settings: await totp().checkedSettings() }, 201)
       } catch (error) {
         return c.json(
           {
@@ -72,14 +70,14 @@ export function createSecretsRoutes(deps: SecretsRouteDeps = {}) {
     .delete('/totp/:id', async (c) => {
       const removed = await totp().remove(c.req.param('id'))
       if (!removed) return c.json({ error: 'No such key' }, 404)
-      return c.json(totp().settings())
+      return c.json(await totp().checkedSettings())
     })
     .get('/storage-states', async (c) =>
-      c.json({ states: await states().list() }),
+      c.json({ states: await states().usableList() }),
     )
     .delete('/storage-states/:id', async (c) => {
       const removed = await states().remove(c.req.param('id'))
       if (!removed) return c.json({ error: 'No such session' }, 404)
-      return c.json({ states: await states().list() })
+      return c.json({ states: await states().usableList() })
     })
 }

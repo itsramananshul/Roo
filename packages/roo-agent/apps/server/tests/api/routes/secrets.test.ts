@@ -37,6 +37,7 @@ function app(existingDir?: string) {
       storageStates: () => states,
     }),
     states,
+    totp,
   }
 }
 
@@ -140,6 +141,7 @@ describe('/secrets', () => {
     const first = app()
     const { dir } = first
     await first.routes.request('/totp', json({ site: 'github.com', key: KEY }))
+    await first.totp.setEnabled(true)
     await first.states.save('Example login', {
       version: 1,
       url: 'https://example.com/home',
@@ -155,32 +157,24 @@ describe('/secrets', () => {
     const keyPath = join(dir, 'vault.key')
     rmSync(keyPath)
 
-    // New stores on the folder have no key cached from before the file went away.
+    // New stores on the folder have no key from before the file went away.
     const { routes } = app(dir)
-    const listed = (await (await routes.request('/totp')).json()) as {
-      entries: unknown[]
+    type Settings = {
+      enabled: boolean
+      entries: Array<{ site: string }>
       damagedFiles?: string[]
     }
+    const settings = async () =>
+      (await (await routes.request('/totp')).json()) as Settings
+    const listed = await settings()
     expect(listed.entries).toEqual([])
-    // Reading the settings must not make a new key in place of the old one.
+    expect(listed.damagedFiles).toEqual([totpPath, statesDir])
+    const states = await routes.request('/storage-states')
+    expect(await states.json()).toEqual({ states: [] })
+    // Looking moves nothing and makes no key.
     expect(existsSync(keyPath)).toBe(false)
-    const keptTotp = listed.damagedFiles?.find((file) =>
-      file.includes('totp.json.corrupt-'),
-    )
-    const keptStates = listed.damagedFiles?.find((file) =>
-      file.includes('storage-states.corrupt-'),
-    )
-    expect(keptTotp).toBeDefined()
-    expect(keptStates).toBeDefined()
-    expect(readFileSync(keptTotp ?? '', 'utf8')).toBe(savedTotp)
-    expect(readdirSync(keptStates ?? '')).toEqual(savedStates)
-    expect(
-      (
-        (await (await routes.request('/storage-states')).json()) as unknown as {
-          states: unknown[]
-        }
-      ).states,
-    ).toEqual([])
+    expect(readFileSync(totpPath, 'utf8')).toBe(savedTotp)
+    expect(readdirSync(statesDir)).toEqual(savedStates)
 
     const added = await routes.request(
       '/totp',
@@ -188,13 +182,34 @@ describe('/secrets', () => {
     )
     expect(added.status).toBe(201)
     expect(existsSync(keyPath)).toBe(true)
-    const body = (await added.json()) as {
-      settings: { entries: Array<{ site: string }> }
+    const after = await settings()
+    expect(after.enabled).toBe(true)
+    expect(after.entries.map((entry) => entry.site)).toEqual(['new.example'])
+    const kept = (part: string) =>
+      after.damagedFiles?.find((file) => file.includes(part)) ?? ''
+    expect(readFileSync(kept('totp.json.corrupt-'), 'utf8')).toBe(savedTotp)
+    expect(readdirSync(kept('storage-states.corrupt-'))).toEqual(savedStates)
+  })
+
+  it('shows everything again once a missing key file is put back', async () => {
+    const { dir, routes: before } = app()
+    await before.request('/totp', json({ site: 'github.com', key: KEY }))
+    const keyPath = join(dir, 'vault.key')
+    const backup = readFileSync(keyPath, 'utf8')
+    rmSync(keyPath)
+    const { routes, totp } = app(dir)
+    await routes.request('/totp')
+    await routes.request('/totp/settings', {
+      ...json({ enabled: true }),
+      method: 'PUT',
+    })
+    writeFileSync(keyPath, backup)
+    const listed = (await (await routes.request('/totp')).json()) as {
+      entries: Array<{ id: string; site: string }>
     }
-    expect(body.settings.entries.map((entry) => entry.site)).toEqual([
-      'new.example',
-    ])
-    expect(existsSync(keptTotp ?? '')).toBe(true)
+    expect(listed.entries.map((entry) => entry.site)).toEqual(['github.com'])
+    const { code } = await totp.currentCode(listed.entries[0]?.id ?? '')
+    expect(code).toMatch(/^\d{6}$/)
   })
 
   it('rejects a bad setup key with a readable error', async () => {
