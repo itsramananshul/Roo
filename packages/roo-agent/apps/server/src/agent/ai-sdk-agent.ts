@@ -580,6 +580,9 @@ export class AiSdkAgent {
         model,
         instructions,
         tools: agentTools,
+        ...(config.resolvedConfig.temperature !== undefined && {
+          temperature: config.resolvedConfig.temperature,
+        }),
         // No step cap. The loop ends when the model stops calling tools, or
         // when a goal tool ends it; never because a counter ran out.
         stopWhen: [isLoopFinished()],

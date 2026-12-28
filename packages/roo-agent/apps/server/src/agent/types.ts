@@ -11,6 +11,7 @@ export interface ProviderConfig {
   model: string
   apiKey?: string
   baseUrl?: string
+  temperature?: number
   upstreamProvider?: string
   resourceName?: string
   region?: string
@@ -26,6 +27,7 @@ export interface ResolvedAgentConfig {
   model: string
   apiKey?: string
   baseUrl?: string
+  temperature?: number
   headers?: Record<string, string>
   upstreamProvider?: string
   resourceName?: string

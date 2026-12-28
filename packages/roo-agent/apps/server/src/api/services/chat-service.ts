@@ -2727,6 +2727,7 @@ export class ChatService {
       model: llmConfig.model,
       apiKey: llmConfig.apiKey,
       baseUrl: llmConfig.baseUrl,
+      temperature: llmConfig.temperature,
       headers: llmConfig.headers,
       upstreamProvider: llmConfig.upstreamProvider,
       resourceName: llmConfig.resourceName,
