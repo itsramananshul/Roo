@@ -6,6 +6,7 @@ import {
   type FileReceiver,
   type FileTaker,
   fileReceiver,
+  takerAt,
 } from './file-receiver'
 import { framedAddresses, framedInSession, isWebPage } from './framed-addresses'
 import type { ToolContext, ToolDefinition } from './framework'
@@ -467,7 +468,7 @@ export class GatedCall {
               data.files,
               session,
               pageId,
-              element,
+              element ?? (await takerAt(session, params)),
             )
             return await Input.dispatchDragEvent({
               ...params,

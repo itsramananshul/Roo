@@ -1,3 +1,4 @@
+import { nodeAt } from '@roo/browser-core/core/input/occlusion'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { isWebPage } from './framed-addresses'
@@ -76,6 +77,29 @@ export async function fileReceiver(
   const isPage = frame.id === top?.id
   if (isPage || (site !== undefined && site === around)) return receiver
   return { ...receiver, inside: around }
+}
+
+/** Whether an element shows another document, which gets what lands on it. */
+export async function isFrameElement(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  const { node } = await session.DOM.describeNode({ backendNodeId })
+  return /^(i?frame|object|embed|fencedframe)$/i.test(node.nodeName ?? '')
+}
+
+/**
+ * The element that takes files dragged to `point`. Undefined when that is not
+ * certain: nothing there, or a frame of a process of its own.
+ */
+export async function takerAt(
+  session: ProtocolApi,
+  point: { x: number; y: number },
+): Promise<FileTaker | undefined> {
+  const backendNodeId = await nodeAt(session, point)
+  if (backendNodeId === undefined) return undefined
+  const isFrame = await isFrameElement(session, backendNodeId).catch(() => true)
+  return isFrame ? undefined : { backendNodeId }
 }
 
 async function treeOf(session: ProtocolApi): Promise<FrameTree> {
