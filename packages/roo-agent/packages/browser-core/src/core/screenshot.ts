@@ -121,13 +121,40 @@ async function captureWithRetry<T>(
   return { result, retried: true, meta: second.meta }
 }
 
+/**
+ * Pictures that leave a blank space because they load only when they are
+ * scrolled to: by the browser (loading=lazy) or by a script, which keeps the
+ * address in another attribute until then.
+ */
 const COUNT_UNLOADED_LAZY_FN = `(function(){
   var images=document.querySelectorAll('img');
-  // A picture the page hides never loads and leaves no blank space.
+  var pageWidth=document.documentElement.clientWidth;
+  // A picture the page hides never loads and leaves no blank space; neither
+  // does a tracking pixel or the next slide of a carousel.
+  function hasPlace(element){
+    var box=element.getClientRects()[0];
+    return !!box&&box.width>1&&box.height>1&&box.right>0&&box.left<pageWidth;
+  }
+  function first(element,names){
+    for(var i=0;i<names.length;i++){var value=element.getAttribute(names[i]);if(value)return value}
+    return '';
+  }
+  function isUnloaded(image){
+    if((image.getAttribute('loading')||'').toLowerCase()==='lazy'&&!image.complete) return true;
+    var src=image.getAttribute('src')||'';
+    if(!src&&!image.getAttribute('srcset')&&!image.currentSrc) return true;
+    var waiting=first(image,['data-src','data-srcset','data-lazy-src','data-lazy-srcset','data-lazy','data-original']);
+    if(!waiting) return false;
+    // A stand-in (an inline picture or a single dot), or the real one on its way.
+    return !image.complete||image.naturalWidth<=1||/^data:/i.test(image.currentSrc||src);
+  }
   var count=0;
-  for(var i=0;i<images.length;i++){
-    var image=images[i];
-    if((image.getAttribute('loading')||'').toLowerCase()==='lazy'&&!image.complete&&image.getClientRects().length>0) count++;
+  for(var i=0;i<images.length;i++) if(isUnloaded(images[i])&&hasPlace(images[i])) count++;
+  var boxes=document.querySelectorAll('[data-bg],[data-background-image]');
+  for(var j=0;j<boxes.length;j++){
+    var address=first(boxes[j],['data-bg','data-background-image']);
+    if(!/[/.]/.test(address)||!hasPlace(boxes[j])) continue;
+    if(getComputedStyle(boxes[j]).backgroundImage==='none') count++;
   }
   return {count:count};
 })()`
