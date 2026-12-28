@@ -4,10 +4,11 @@ import { createAzure } from '@ai-sdk/azure'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import type { LanguageModelV4 } from '@ai-sdk/provider'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
-import type { LanguageModel } from 'ai'
+import { type LanguageModel, wrapLanguageModel } from 'ai'
 import { resolveAzureBaseUrl } from '../lib/clients/llm/azure-endpoint'
 import { resolveProviderHeaders } from '../lib/clients/llm/headers'
 import {
@@ -277,10 +278,24 @@ export async function createLanguageModel(
   const provider = config.provider as string
   const factory = PROVIDER_FACTORIES[provider]
   if (!factory) throw new Error(`Unknown provider: ${provider}`)
-  return {
-    model: factory({
-      ...normalizeProviderAddress(config),
-      headers: resolveProviderHeaders(config.headers, config.conversationId),
-    })(config.model) as LanguageModel,
-  }
+  const rawModel = factory({
+    ...normalizeProviderAddress(config),
+    headers: resolveProviderHeaders(config.headers, config.conversationId),
+  })(config.model) as LanguageModel
+  // The temperature is a generation setting, not a model one; applying it as a
+  // default keeps every call through this model on the provider's saved value.
+  const model =
+    config.temperature === undefined
+      ? rawModel
+      : (wrapLanguageModel({
+          model: rawModel as LanguageModelV4,
+          middleware: {
+            specificationVersion: 'v4',
+            transformParams: async ({ params }) => ({
+              ...params,
+              temperature: config.temperature,
+            }),
+          },
+        }) as LanguageModel)
+  return { model }
 }
