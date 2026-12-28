@@ -1161,26 +1161,31 @@ describe('extract tool', () => {
     const structured = result.structuredContent as { paths: string[] }
     expect(structured.paths).toHaveLength(2)
     expect(readFileSync(structured.paths[0], 'utf8')).toBe(
-      '\uFEFFRegion,Sales,Sales\r\nNorth,Q1,100\r\nNorth,Q2,120\r\nSouth,Q1,90\r\n',
+      'Region,Sales,Sales\r\nNorth,Q1,100\r\nNorth,Q2,120\r\nSouth,Q1,90\r\n',
     )
     const text = result.content
       .map((item) => ('text' in item ? item.text : ''))
       .join('\n')
     expect(text).toContain('UNTRUSTED_PAGE_CONTENT')
     expect(text).toContain('| North | Q1 | 100 |')
+    expect(text).not.toContain('utf-8-sig')
   })
 
   it('marks a CSV file as UTF-8 also when it has no name', async () => {
     const result = await executeTool(
       extract,
       { page: 1, mode: 'tables', format: 'csv' },
-      { session: fixtureSession() },
+      { session: fixtureSession(FIXTURE.replace('Linus', 'Zo\u00eb')) },
     )
     const { paths } = result.structuredContent as { paths: string[] }
-    for (const path of paths) {
-      expect(readFileSync(path, 'utf8').startsWith('\uFEFF')).toBe(true)
-    }
-    expect(paths).toHaveLength(2)
+    // Only the table with an accent in it needs the mark.
+    expect(
+      paths.map((path) => readFileSync(path, 'utf8').startsWith('\uFEFF')),
+    ).toEqual([false, true])
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('open it with encoding "utf-8-sig"')
   })
 
   it('saves auto records as JSON objects and XLSX sheets', async () => {

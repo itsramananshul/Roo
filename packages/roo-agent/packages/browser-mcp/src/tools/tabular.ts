@@ -81,13 +81,25 @@ export function toCsv(
   return lines.length ? `${lines.join('\r\n')}\r\n` : ''
 }
 
-/** UTF-8 bytes with a byte-order mark, which Excel needs to read accents right. */
+/**
+ * UTF-8 bytes, with a byte-order mark when the text has more than ASCII: Excel
+ * needs it to read accents right, but Python takes it for a part of the first
+ * column's name.
+ */
 export function encodeCsv(csv: string): Uint8Array {
   const body = new TextEncoder().encode(csv)
+  if (body.length === csv.length) return body
   const bytes = new Uint8Array(body.length + 3)
   bytes.set([0xef, 0xbb, 0xbf])
   bytes.set(body, 3)
   return bytes
+}
+
+/** How to open CSV files in code, when one of them has a byte-order mark. */
+export function csvEncodingNote(files: Uint8Array[]): string | undefined {
+  return files.some((bytes) => bytes[0] === 0xef && bytes[1] === 0xbb)
+    ? 'The CSV starts with a byte-order mark, so that Excel reads its accents and symbols right. In code, open it with encoding "utf-8-sig".'
+    : undefined
 }
 
 /** Excel rejects sheet names over 31 chars or containing []:*?/\ and duplicates. */

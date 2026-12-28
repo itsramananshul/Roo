@@ -69,6 +69,7 @@ import { answerDialogsOnOwnTab } from './page-ui-notes'
 import {
   amountColumnsLeftAsText,
   buildXlsx,
+  csvEncodingNote,
   encodeCsv,
   leftAsTextNote,
   previewTable,
@@ -1698,7 +1699,7 @@ async function writeOutputs(
   rows: CrawlRow[],
   formats: CrawlArgs['formats'],
   base: string,
-): Promise<string[]> {
+): Promise<{ paths: string[]; note?: string }> {
   const header = [...columns, 'source_page']
   const table = rows.map((row) => [
     ...columns.map((column) => row.values[column] ?? ''),
@@ -1706,6 +1707,7 @@ async function writeOutputs(
   ])
   const encoder = new TextEncoder()
   const paths: string[] = []
+  let note: string | undefined
   for (const format of formats) {
     if (format === 'json') {
       const objects = rows.map((row) => ({
@@ -1723,13 +1725,15 @@ async function writeOutputs(
       )
     } else if (format === 'csv') {
       // Page text is untrusted: formula-like cells stay literal.
+      const content = encodeCsv(
+        toCsv(header, table, { neutralizeFormulas: true }),
+      )
+      note = csvEncodingNote([content])
       paths.push(
         await writeNamedToolOutputFile({
           filename: base,
           extension: 'csv',
-          content: encodeCsv(
-            toCsv(header, table, { neutralizeFormulas: true }),
-          ),
+          content,
         }),
       )
     } else {
@@ -1745,7 +1749,7 @@ async function writeOutputs(
       )
     }
   }
-  return paths
+  return { paths, note }
 }
 
 const STOP_TEXT: Record<StopInfo['reason'], string> = {
@@ -1792,9 +1796,9 @@ async function finish(
   const { columns, rows } = datasetOf(state, args.maxItems)
   const host = new URL(state.config.startUrl).hostname
   const base = args.filename ?? `crawl-${host}`
-  const paths = rows.length
+  const { paths, note } = rows.length
     ? await writeOutputs(columns, rows, args.formats, base)
-    : []
+    : { paths: [] }
   const rates = fillRates(rows, columns)
   const failures = state.pages
     .filter((page) => page.status === 'failed')
@@ -1864,6 +1868,7 @@ async function finish(
       `${state.offOrigin} off-origin link(s) skipped (sameOrigin=true).`,
     )
   if (paths.length) extra.push(`Saved: ${paths.join(', ')}`)
+  if (note) extra.push(note)
   extra.push(
     `State: ${statePath}${stop.reason === 'complete' ? '' : ' (call again with resume=true and the same arguments, or statePath, to continue)'}`,
   )

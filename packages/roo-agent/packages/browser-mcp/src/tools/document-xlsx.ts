@@ -4,6 +4,7 @@ import { writeNamedToolOutputFile } from './output-file'
 import {
   buildXlsx,
   type CellValue,
+  csvEncodingNote,
   encodeCsv,
   sanitizeSheetNames,
   toCsv,
@@ -150,8 +151,9 @@ export const document_csv = defineTool({
       extension: 'csv',
       content: bytes,
     })
+    const encoding = csvEncodingNote([bytes])
     return textResult(
-      `Saved the CSV (${args.rows.length} rows, ${bytes.length} bytes) to: ${path}`,
+      `Saved the CSV (${args.rows.length} rows, ${bytes.length} bytes) to: ${path}${encoding ? `\n${encoding}` : ''}`,
       {
         filename: fileName(path),
         path,

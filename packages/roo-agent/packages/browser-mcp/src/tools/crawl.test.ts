@@ -575,7 +575,7 @@ describe('crawl tool', () => {
       data.paths.find((path) => path.endsWith('.csv')) as string,
       'utf-8',
     )
-    expect(csv.split('\r\n')[0]).toBe('\uFEFFname,price,rating,url,source_page')
+    expect(csv.split('\r\n')[0]).toBe('name,price,rating,url,source_page')
     expect(data.paths.some((path) => path.endsWith('.xlsx'))).toBe(true)
     expect(existsSync(data.statePath)).toBe(true)
     const text = textOf(result)
