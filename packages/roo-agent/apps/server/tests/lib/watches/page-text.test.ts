@@ -212,6 +212,33 @@ describe('readPageText in the browser', () => {
     expect(closed).toEqual([7])
   })
 
+  it('reports a sign-in page as signed out instead of returning its text', async () => {
+    const password = {
+      getClientRects: () => [{}],
+      closest: () => null,
+      getAttribute: () => null,
+    }
+    const document = {
+      body: { innerText: 'Sign in\nEnter your password' },
+      querySelectorAll: (selector: string) =>
+        selector === 'input[type="password"]' ? [password] : [],
+    }
+    const { session, closed } = browserShowing(
+      'https://example.com/login',
+      'Sign in Enter your password',
+      200,
+      { document },
+    )
+    await expect(
+      readPageText({
+        url: 'https://example.com/orders',
+        browserSession: session,
+        sleep,
+      }),
+    ).rejects.toThrow('You need to sign in again')
+    expect(closed).toEqual([7])
+  })
+
   it('opens its tab in a normal window when a private one was used last', async () => {
     const { session, openedIn } = browserShowing('https://example.com/', 'Hi')
     await readPageText({
