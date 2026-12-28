@@ -886,6 +886,9 @@ export class AcpAgentRuntime {
       browserToolLeaseToken: input.browserToolLeaseToken,
       readOnly: input.readOnly,
       accessMode: input.accessMode,
+      // A scheduled run is not saved either, but it is not a private chat and
+      // may have to resume after a long wait.
+      incognito: input.persist === false && !input.scheduled,
       browserContext: input.browserContext,
       resourcesDir: this.resourcesDir,
       rooDir: this.rooDir,
@@ -1209,10 +1212,13 @@ export class AcpAgentRuntime {
     // own default, with the saved chat.
     const effortDropped =
       Boolean(existing?.appliedEffort) && !agent.reasoningEffort
+    // Without a transcript the session ended with its process.
+    const ended = policy.claudeTranscript === false && existing?.pids.size === 0
     if (
       existing &&
       !refused &&
       !effortDropped &&
+      !ended &&
       existing.policyFingerprint === fingerprint &&
       existing.store === store
     ) {
@@ -1235,6 +1241,10 @@ export class AcpAgentRuntime {
       await this.leaveUnattendedMode(policy, store)
     }
     await this.leaveDroppedChoices(policy.sessionKey, agent, store)
+    if (policy.claudeTranscript === false) {
+      // acpx would start a new session by itself, but without the saved chat.
+      await this.resetSession(policy.sessionKey, store)
+    }
     const { provider, pids, givenUp, hasHistory } = await this.startProvider(
       policy,
       store,
@@ -1362,6 +1372,9 @@ export class AcpAgentRuntime {
         sessionOptions: policy.sessionOptions,
         ...(policy.claudeSettings
           ? { claudeSettings: { ...policy.claudeSettings } }
+          : {}),
+        ...(policy.claudeTranscript === false
+          ? { claudeTranscript: false }
           : {}),
         ...(openCodeAsking
           ? { onAgentStart: () => startAsking(policy, openCodeAsking) }

@@ -50,6 +50,8 @@
  * changes it. A loaded session is back in `own` with `forget`; with `restore`
  * it is in the mode of its last prompt and the agent reports its mode as a
  * config option, as Claude Code's adapter does.
+ * A session opened with Claude Code's `persistSession: false` is not kept: once
+ * its process is gone, loading it fails as an unknown session.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -129,6 +131,23 @@ function options(): Record<string, unknown> {
       select('effort', ['medium', 'high']),
     ],
   }
+}
+
+/** Sessions the agent was told not to keep. */
+const unkeptPath = `${logPath}.unkept`
+
+function keepsNoTranscript(params: Record<string, unknown>): boolean {
+  const meta = params._meta as
+    | { claudeCode?: { options?: { persistSession?: boolean } } }
+    | undefined
+  return meta?.claudeCode?.options?.persistSession === false
+}
+
+function isUnkept(sessionId: unknown): boolean {
+  if (!existsSync(unkeptPath)) return false
+  return readFileSync(unkeptPath, 'utf8')
+    .split('\n')
+    .includes(String(sessionId))
 }
 
 const modeStyle = process.env.FAKE_ACP_MODES
@@ -338,11 +357,17 @@ function handle(method: string, params: Record<string, unknown>): unknown {
     case 'session/new':
       sessions += 1
       currentMode = 'own'
+      if (keepsNoTranscript(params)) {
+        appendFileSync(unkeptPath, `fake-session-${process.pid}-${sessions}\n`)
+      }
       return {
         sessionId: `fake-session-${process.pid}-${sessions}`,
         ...reported(),
       }
     case 'session/load':
+      if (isUnkept(params.sessionId)) {
+        throw Object.assign(new Error('Resource not found'), { code: -32002 })
+      }
       running.model = usedModels()[String(params.sessionId)] ?? running.model
       currentMode =
         modeStyle === 'restore' ? lastPromptMode(params.sessionId) : 'own'
@@ -414,6 +439,7 @@ process.stdin.on('data', (chunk: string) => {
           pid: process.pid,
           sessionId: message.params?.sessionId,
           mode: currentMode,
+          transcript: !keepsNoTranscript(message.params ?? {}),
           systemPrompt: (
             message.params?._meta as
               | { systemPrompt?: { append?: string } }
