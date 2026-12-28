@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
+import { randomUUID } from 'node:crypto'
 import {
   mkdtempSync,
   readdirSync,
@@ -12,9 +13,11 @@ import type { Cookie } from '@roo/cdp-protocol/domains/network'
 import {
   fileKeyProvider,
   SecretVault,
+  STORAGE_STATES_ASIDE_PREFIX,
 } from '../../../src/lib/vault/secret-vault'
 import {
   cookieToParam,
+  STORAGE_STATE_LIMITS,
   type StorageStatePayload,
   StorageStateStore,
   storageRestoreScript,
@@ -115,6 +118,56 @@ describe('StorageStateStore', () => {
     expect(JSON.stringify(await store.list())).not.toContain('FAKE-TOKEN')
     expect(readFileSync(path, 'utf8')).not.toContain('FAKE-TOKEN')
     expect((await store.load(saved.id)).payload.url).toBe(secretUrl)
+  })
+
+  it('does not count sessions that nothing can open any more', async () => {
+    const { dir, store } = newStore()
+    const saved = await store.save('first', payload)
+    const folder = join(dir, 'storage-states')
+    const record = readFileSync(join(folder, `${saved.id}.json`), 'utf8')
+    for (let i = 1; i < STORAGE_STATE_LIMITS.MAX_STATES; i++) {
+      const id = randomUUID()
+      writeFileSync(
+        join(folder, `${id}.json`),
+        JSON.stringify({ ...JSON.parse(record), id }),
+      )
+    }
+    await expect(store.save('one too many', payload)).rejects.toThrow(
+      'delete some first',
+    )
+    // With the key gone none of them is shown, so none could be deleted.
+    rmSync(join(dir, 'vault.key'))
+    const later = new StorageStateStore(
+      dir,
+      new SecretVault(fileKeyProvider(dir)),
+    )
+    expect(await later.usableList()).toEqual([])
+    const next = await later.save('next', payload)
+    expect(await later.usableList()).toEqual([next])
+    // The old ones are set aside, not deleted.
+    const aside = readdirSync(dir).find((name) =>
+      name.startsWith(STORAGE_STATES_ASIDE_PREFIX),
+    )
+    expect(readdirSync(join(dir, aside ?? ''))).toHaveLength(
+      STORAGE_STATE_LIMITS.MAX_STATES,
+    )
+  })
+
+  it('says why it cannot save while the key cannot be read', async () => {
+    const { dir } = newStore()
+    const unreadable = {
+      getKey: async () => {
+        throw new Error('The key could not be read.')
+      },
+      problem: async () => ({
+        reason: 'missing' as const,
+        message: 'The key is missing.',
+      }),
+    }
+    const store = new StorageStateStore(dir, new SecretVault(unreadable))
+    await expect(store.save('next', payload)).rejects.toThrow(
+      'The key could not be read.',
+    )
   })
 
   it('removes states and rejects ids that are not ours', async () => {
