@@ -20,8 +20,13 @@ const TABS = [
   { id: 1, title: 'One', url: 'https://one.example' },
   { id: 2, title: 'Two', url: 'https://two.example' },
 ]
+let available = TABS
 mock.module('@/components/elements/available-tabs.hooks', () => ({
-  useAvailableTabs: () => ({ tabs: TABS, allTabs: TABS, isLoading: false }),
+  useAvailableTabs: () => ({
+    tabs: available,
+    allTabs: available,
+    isLoading: false,
+  }),
 }))
 mock.module('@/components/ui/popover', () => ({
   Popover: ({ children }: { children: unknown }) => children,
@@ -31,7 +36,7 @@ mock.module('@/components/ui/popover', () => ({
 }))
 mock.module('@/components/ui/command', () => ({
   Command: ({ children }: { children: unknown }) => children,
-  CommandEmpty: () => null,
+  CommandEmpty: ({ children }: { children: unknown }) => children,
   CommandGroup: ({ children }: { children: unknown }) => children,
   CommandInput: () => null,
   CommandItem: ({ children }: { children: unknown }) => children,
@@ -48,21 +53,8 @@ let toggled: chrome.tabs.Tab[] = []
 let closed = 0
 const originalAddEventListener = document.addEventListener.bind(document)
 
-beforeEach(async () => {
-  toggled = []
-  closed = 0
-  keyHandler = undefined
-  document.addEventListener = ((
-    type: string,
-    listener: EventListenerOrEventListenerObject,
-  ) => {
-    if (type === 'keydown') keyHandler = listener as typeof keyHandler
-    return originalAddEventListener(type, listener)
-  }) as typeof document.addEventListener
-  const container = document.createElement('div')
-  document.body.appendChild(container)
-  root = createRoot(container)
-  await act(async () =>
+const renderPicker = () =>
+  act(async () =>
     root.render(
       createElement(TabPickerPopover, {
         variant: 'mention',
@@ -77,6 +69,23 @@ beforeEach(async () => {
       }),
     ),
   )
+
+beforeEach(async () => {
+  available = TABS
+  toggled = []
+  closed = 0
+  keyHandler = undefined
+  document.addEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) => {
+    if (type === 'keydown') keyHandler = listener as typeof keyHandler
+    return originalAddEventListener(type, listener)
+  }) as typeof document.addEventListener
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  await renderPicker()
 })
 
 afterEach(async () => {
@@ -103,5 +112,17 @@ describe('TabPickerPopover mention keys', () => {
 
     press('Enter')
     expect(toggled).toEqual([TABS[0] as chrome.tabs.Tab])
+  })
+
+  it('uses the readable muted colour in light mode for the empty hint', async () => {
+    available = []
+    await renderPicker()
+    const hint = [...document.querySelectorAll('div')].find(
+      (node) => node.textContent === 'Open some web pages to attach them',
+    )
+    const classes = (hint?.getAttribute('class') ?? '').split(/\s+/)
+    expect(classes).toContain('text-muted-foreground')
+    expect(classes).toContain('dark:text-muted-foreground/70')
+    expect(classes).not.toContain('text-muted-foreground/70')
   })
 })
