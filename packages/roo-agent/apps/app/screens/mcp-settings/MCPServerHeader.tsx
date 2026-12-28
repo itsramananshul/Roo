@@ -99,7 +99,7 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
                 ) : error ? (
                   <span className="text-destructive">{error}</span>
                 ) : (
-                  serverUrl
+                  <ServerAddress url={serverUrl} />
                 )}
               </div>
               <Button
@@ -135,5 +135,20 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
         </div>
       </div>
     </div>
+  )
+}
+
+/** Shows the address with its port in one piece when it needs two lines. */
+function ServerAddress({ url }: { url: string | null }) {
+  const [, host, port, path] = url?.match(/^(.+?)(:\d+)(.*)$/) ?? []
+  if (!host) return url
+  return (
+    <>
+      {host}
+      <wbr />
+      <span className="whitespace-nowrap">{port}</span>
+      <wbr />
+      {path}
+    </>
   )
 }

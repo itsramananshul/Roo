@@ -37,6 +37,11 @@ describe('MCPServerHeader', () => {
     expect(url?.classList.contains('min-w-0')).toBe(true)
     expect(url?.classList.contains('flex-1')).toBe(true)
     expect(url?.classList.contains('wrap-anywhere')).toBe(true)
+    // The line may end before the port or after it, never inside it.
+    const port = url?.querySelector('.whitespace-nowrap')
+    expect(port?.textContent).toBe(':9200')
+    expect(port?.previousElementSibling?.tagName).toBe('WBR')
+    expect(port?.nextElementSibling?.tagName).toBe('WBR')
 
     const row = url?.parentElement
     expect(row?.classList.contains('min-w-0')).toBe(true)
