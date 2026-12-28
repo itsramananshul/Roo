@@ -315,8 +315,10 @@ export const performance = defineTool({
       }
       return errorResult(`performance ${args.action}: ${message}`)
     } finally {
-      // Also after a failed stop or a second start: the trace still records.
-      if (borrowLive && !traceState(monitor).recording) {
+      // Also after a failed stop or a second start: the trace still records,
+      // or its last events are still coming in.
+      const { recording, flushing } = traceState(monitor)
+      if (borrowLive && !recording && !flushing) {
         await releaseTabLive(ctx.session, args.page)
       }
     }
