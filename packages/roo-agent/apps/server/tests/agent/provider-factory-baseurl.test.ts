@@ -147,7 +147,7 @@ describe('createAnthropicFactory baseUrl handling', () => {
     })
     expect(lastCallArgs.anthropic).toMatchObject({
       apiKey: 'sk-anthropic-test',
-      baseURL: CUSTOM_URL,
+      baseURL: `${CUSTOM_URL}/v1`,
     })
   })
 

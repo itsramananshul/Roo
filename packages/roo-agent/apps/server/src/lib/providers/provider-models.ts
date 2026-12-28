@@ -16,6 +16,7 @@
  * `catalog`, meaning their list is still the bundled one, not as failures.
  */
 
+import { resolveAnthropicBaseUrl } from '../clients/llm/provider-address'
 import type { ProviderRow } from '../db/schema'
 
 /** Bounds on one provider's list, which must never hang or flood a refresh. */
@@ -101,7 +102,7 @@ export async function fetchProviderModelIds(
   }
   let url: string
   if (type === 'anthropic') {
-    url = joinUrl(base, 'models?limit=1000')
+    url = joinUrl(resolveAnthropicBaseUrl(base), 'models?limit=1000')
     if (provider.apiKey) setUnlessSaved('x-api-key', provider.apiKey)
     setUnlessSaved('anthropic-version', '2023-06-01')
   } else if (type === 'google') {
