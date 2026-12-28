@@ -614,7 +614,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             </div>
           </div>
           <div className="flex items-center gap-2 pt-1">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            {/* At high zoom each option would take a line of its own and hide
+                the chat, so there they share one line that scrolls. */}
+            <div
+              data-composer-options
+              className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 max-[280px]:flex-nowrap max-[280px]:overflow-x-auto max-[280px]:py-1 max-[280px]:*:shrink-0 max-[280px]:[scrollbar-width:thin]"
+            >
               {toolbar}
             </div>
             <div className="flex shrink-0 items-center gap-1">
